@@ -1,0 +1,20 @@
+<div class="dash-hero {{ cor|default:'hero-blue' }}">
+  <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+    <div>
+      <h1><i class="bi {{ icone }} me-2"></i>{{ title }}</h1>
+      <p>{{ subtitulo }}</p>
+    </div>
+    <div class="d-flex gap-2 no-print align-items-center">
+      {% if is_cycling %}
+        <span class="tv-badge"><i class="bi bi-broadcast"></i> MODO TV {{ cycle_posicao }}/{{ cycle_total }}</span>
+        <a href="{{ request.path }}" class="btn btn-sm btn-outline-light"><i class="bi bi-stop-fill me-1"></i> Parar</a>
+      {% else %}
+        {% if current_dashboard != 'dashboard:dashboard_geral' %}
+        <a href="{% url 'dashboard:dashboard_geral' %}" class="btn btn-sm btn-outline-light"><i class="bi bi-arrow-left me-1"></i> Voltar</a>
+        {% endif %}
+        <a href="{% url 'dashboard:preferencia_tv' %}" class="btn btn-sm btn-outline-light"><i class="bi bi-gear me-1"></i> Painéis TV</a>
+        <a href="{% url 'dashboard:modo_tv' %}" class="btn btn-sm btn-outline-light"><i class="bi bi-play-fill me-1"></i> Modo TV</a>
+      {% endif %}
+    </div>
+  </div>
+</div>

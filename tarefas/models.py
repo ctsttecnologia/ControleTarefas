@@ -26,6 +26,7 @@ class Tarefas(models.Model):
         ('concluida', 'Concluída'),
         ('atrasada',  'Atrasada'),
         ('cancelada', 'Cancelada'),
+        ('programada', 'Programada'),
     ]
 
     PRIORIDADE_CHOICES = [
@@ -44,6 +45,13 @@ class Tarefas(models.Model):
         ('semestral',  'Semestral'),
         ('anual',      'Anual'),
     ]
+
+    PROGRESSO_POR_STATUS = {
+        'programada': 0, 'pendente': 0, 'pausada': 25,
+        'andamento': 50, 'atrasada': 50, 'concluida': 100, 'cancelada': 0,
+    }
+
+    STATUS_ABERTOS = ('programada', 'pendente', 'andamento', 'pausada', 'atrasada')
 
     MAX_RECORRENCIAS_POR_RAIZ = 500
     DIAS_AVISO_FIM_PADRAO = 30
@@ -187,15 +195,7 @@ class Tarefas(models.Model):
 
     @property
     def progresso(self):
-        mapa = {
-            'pendente': 0,
-            'andamento': 50,
-            'pausada': 25,
-            'concluida': 100,
-            'cancelada': 0,
-            'atrasada': 50,
-        }
-        return mapa.get(self.status, 0)
+        return self.PROGRESSO_POR_STATUS.get(self.status, 0)
 
     @property
     def is_raiz_recorrencia(self):

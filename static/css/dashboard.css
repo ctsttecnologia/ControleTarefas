@@ -168,3 +168,9 @@
     .no-print { display: none !important; }
     .dash-hero { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+.dash-section-title { font-size:.85rem; text-transform:uppercase; letter-spacing:.5px; color:var(--bs-secondary-color); font-weight:700; margin-bottom:1rem; }
+.tv-mode { padding-top:0 !important; }
+.tv-mode .kpi-value { font-size:2.4rem; }
+.tv-mode .kpi-label { font-size:.9rem; }
+.tv-mode .dash-table td, .tv-mode .dash-list-item { font-size:1rem; }

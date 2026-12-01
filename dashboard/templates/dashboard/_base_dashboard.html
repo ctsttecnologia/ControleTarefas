@@ -1,4 +1,5 @@
-{% extends "base.html" %}
+{% extends dashboard_base|default:"base.html" %}
+
 {% load static %}
 
 {% block title %}{{ title|default:"Dashboard" }}{% endblock %}

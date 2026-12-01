@@ -1,125 +1,59 @@
-<!-- Dashboard de Equipamentos - Visão Geral, Estoque e Fluxo -->
+<!-- Dashboard de Tarefas - Visão Geral, Prazos e Progresso -->
 {% extends "dashboard/_base_dashboard.html" %}
-{% load l10n %}
+{% load dashboard_tags %}
 
 {% block dashboard_content %}
+{% include "dashboard/partials/_hero.html" with icone="bi-check2-square" subtitulo="Acompanhamento de tarefas, prazos e progresso" %}
 
-    <div class="dash-hero hero-blue">
-        <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
-            <div>
-                <h1><i class="bi bi-check2-square me-2"></i>{{ title }}</h1>
-                <p>Acompanhamento de tarefas, prazos e progresso</p>
-            </div>
-            <div class="d-flex gap-2 no-print">
-                {% if not is_cycling %}<a href="{% url 'dashboard:dashboard_geral' %}" class="btn btn-sm btn-outline-light"><i class="bi bi-arrow-left me-1"></i> Voltar</a>{% endif %}
-                {% if is_cycling %}<span class="tv-badge"><i class="bi bi-broadcast"></i> MODO TV</span>
-                {% else %}<a href="?cycle=true" class="btn btn-sm btn-outline-light"><i class="bi bi-play-fill me-1"></i> Modo TV</a>{% endif %}
-            </div>
-        </div>
+{% if tarefas_atrasadas > 0 %}
+<div class="dash-alert alert alert-danger shadow-sm">
+  <div class="dash-alert-icon text-danger"><i class="bi bi-exclamation-triangle-fill"></i></div>
+  <div><h5>Atenção!</h5><p>Existem <strong>{{ tarefas_atrasadas }}</strong> tarefa{{ tarefas_atrasadas|pluralize }} atrasada{{ tarefas_atrasadas|pluralize }}.</p></div>
+</div>
+{% endif %}
+
+{% include "dashboard/partials/_kpi_row.html" %}
+
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="card dash-card shadow-sm h-100">
+      <div class="card-header"><h5><i class="bi bi-clock text-warning me-2"></i>Próximas Entregas</h5></div>
+      <div class="table-responsive">
+        <table class="table dash-table mb-0 align-middle">
+          <thead><tr><th>Tarefa</th><th>Responsável</th><th>Prazo</th><th>Prioridade</th><th>Status</th></tr></thead>
+          <tbody>
+          {% for t in tarefas_proximas %}
+            {% with pc=prioridade_cores|get_item:t.prioridade|default:"secondary" sc=status_cores|get_item:t.status|default:"secondary" %}
+            <tr>
+              <td class="fw-semibold">{{ t.titulo|truncatechars:50 }}</td>
+              <td><small>{% if t.responsavel %}{{ t.responsavel.get_full_name|default:t.responsavel.username }}{% else %}—{% endif %}</small></td>
+              <td><small>{{ t.prazo|date:"d/m H:i"|default:"Sem prazo" }}</small></td>
+              <td><span class="badge rounded-pill bg-{{ pc }}{% if pc == 'warning' %} text-dark{% endif %}">{{ t.get_prioridade_display }}</span></td>
+              <td><span class="badge rounded-pill bg-{{ sc }}{% if sc == 'warning' %} text-dark{% endif %}">{{ t.get_status_display }}</span></td>
+            </tr>
+            {% endwith %}
+          {% empty %}
+            <tr><td colspan="5">{% include "dashboard/partials/_empty.html" with titulo="Sem tarefas pendentes" %}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
+  </div>
 
-    <!-- KPIs -->
-    <div class="row g-3 mb-4">
-        <div class="col-md-4">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-primary"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-primary bg-opacity-10"><i class="bi bi-list-task text-primary"></i></div>
-                    <div><div class="kpi-value text-primary">{{ total_tarefas }}</div><div class="kpi-label">Total Geral</div></div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-danger"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-danger bg-opacity-10"><i class="bi bi-exclamation-octagon text-danger"></i></div>
-                    <div><div class="kpi-value text-danger">{{ tarefas_atrasadas }}</div><div class="kpi-label">Atrasadas</div></div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator" style="background: #36b9cc;"></div>
-                <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-end">
-                        <div>
-                            <div class="kpi-value" style="color: #36b9cc;">
-                                {{ progresso_medio|default:0 }}%
-                            </div>
-                            <div class="kpi-label">Progresso Global</div>
-                        </div>
-                        <small class="fw-bold" style="color: #858796;">MÉDIA</small>
-                    </div>
-
-                    <div class="progress mt-2"
-                        style="height: 6px; border-radius: 50rem; background-color: #e9ecef;">
-                    
-                        <div class="progress-bar"
-                            role="progressbar"
-                            style="width: {{ progresso_medio|default:0|unlocalize }}%;
-                                    background-color: #36b9cc;
-                                    transition: width 0.6s ease;"
-                            aria-valuenow="{{ progresso_medio|default:0|unlocalize }}"
-                            aria-valuemin="0"
-                            aria-valuemax="100">
-                        </div>
-
-                    </div>
-                </div>
-            </div>
-        </div>  
+  <div class="col-lg-4">
+    <div class="card dash-card shadow-sm mb-4">
+      <div class="card-header"><h5><i class="bi bi-bar-chart text-primary me-2"></i>Status</h5></div>
+      <div class="card-body">{% include "dashboard/partials/_status_bars.html" with itens=status_data %}</div>
     </div>
-
-    <div class="row g-4">
-        <!-- Tabela -->
-        <div class="col-lg-8">
-            <div class="card dash-card shadow-sm h-100">
-                <div class="card-header"><h5><i class="bi bi-clock text-warning me-2"></i>Próximas Entregas</h5></div>
-                <div class="card-body px-0 pt-0 pb-0">
-                    <div class="table-responsive">
-                        <table class="table dash-table mb-0">
-                            <thead>
-                                <tr><th>Tarefa</th><th>Prazo</th><th>Prioridade</th><th>Status</th></tr>
-                            </thead>
-                            <tbody>
-                                {% for t in tarefas_proximas %}
-                                <tr>
-                                    <td class="fw-semibold">{{ t.titulo }}</td>
-                                    <td><small>{{ t.prazo|date:"d/m H:i" }}</small></td>
-                                    <td>
-                                        <span class="badge rounded-pill
-                                            bg-{% if t.prioridade == 'alta' %}danger{% elif t.prioridade == 'media' %}warning text-dark{% else %}success{% endif %}">
-                                            {{ t.prioridade|title }}
-                                        </span>
-                                    </td>
-                                    <td><span class="badge bg-secondary rounded-pill">{{ t.status|title }}</span></td>
-                                </tr>
-                                {% empty %}
-                                <tr><td colspan="4"><div class="dash-empty"><i class="bi bi-inbox"></i><h6>Sem tarefas pendentes</h6></div></td></tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Status -->
-        <div class="col-lg-4">
-            <div class="card dash-card shadow-sm h-100">
-                <div class="card-header"><h5><i class="bi bi-bar-chart me-2 text-primary"></i>Status</h5></div>
-                <div class="card-body">
-                    {% for s in status_data %}
-                    <div class="status-row">
-                        <span class="status-row-label">{{ s.status }}</span>
-                        <span class="status-row-value">{{ s.total }}</span>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
+    <div class="card dash-card shadow-sm">
+      <div class="card-header"><h5><i class="bi bi-flag text-danger me-2"></i>Prioridade</h5></div>
+      <div class="card-body">{% include "dashboard/partials/_status_bars.html" with itens=prioridade_data %}</div>
     </div>
+  </div>
+</div>
 {% endblock %}
+
+
 
 

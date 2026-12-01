@@ -1,0 +1,6 @@
+
+<div class="row g-3 mb-4">
+  {% for k in kpis %}
+  <div class="col-md-6 col-xl">{% include "dashboard/partials/_kpi_card.html" with k=k %}</div>
+  {% endfor %}
+</div>

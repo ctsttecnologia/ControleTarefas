@@ -1,0 +1,22 @@
+{% load l10n %}
+<div class="card kpi-card shadow-sm h-100">
+  <div class="kpi-indicator bg-{{ k.cor }}"></div>
+  <div class="card-body">
+    <div class="d-flex align-items-center gap-3">
+      <div class="kpi-icon-wrapper bg-{{ k.cor }} bg-opacity-10"><i class="bi {{ k.icone }} text-{{ k.cor }}"></i></div>
+      <div class="flex-grow-1">
+        <div class="kpi-value text-{{ k.cor }}">{{ k.valor }}{{ k.sufixo }}</div>
+        <div class="kpi-label">{{ k.label }}</div>
+        {% if k.sub %}<div class="kpi-sub text-{{ k.sub_cor }}">{{ k.sub }}</div>{% endif %}
+      </div>
+    </div>
+    {% if k.barra is not None %}
+    <div class="progress mt-2" style="height:6px;border-radius:50rem;">
+      <div class="progress-bar bg-{{ k.cor }}" role="progressbar"
+           style="width: {{ k.barra|unlocalize }}%; transition: width .6s ease;"
+           aria-valuenow="{{ k.barra|unlocalize }}" aria-valuemin="0" aria-valuemax="100"></div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+

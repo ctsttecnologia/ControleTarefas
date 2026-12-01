@@ -1,176 +1,61 @@
 <!-- Dashboard de Documentos - Visão Geral e Pendências -->
 {% extends "dashboard/_base_dashboard.html" %}
-
 {% block dashboard_content %}
+{% include "dashboard/partials/_hero.html" with icone="bi-file-earmark-text" subtitulo="Visão geral de documentos, vencimentos e pendências" %}
 
-    <!-- Hero -->
-    <div class="dash-hero hero-blue">
-        <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
-            <div>
-                <h1><i class="bi bi-file-earmark-text me-2"></i>{{ title }}</h1>
-                <p>Visão geral de documentos, vencimentos e pendências</p>
-            </div>
-            <div class="d-flex gap-2 no-print">
-                {% if not is_cycling %}
-                <a href="{% url 'dashboard:dashboard_geral' %}" class="btn btn-sm btn-outline-light">
-                    <i class="bi bi-arrow-left me-1"></i> Voltar
-                </a>
-                {% endif %}
-                {% if is_cycling %}
-                <span class="tv-badge"><i class="bi bi-broadcast"></i> MODO TV</span>
-                {% else %}
-                <a href="?cycle=true" class="btn btn-sm btn-outline-light">
-                    <i class="bi bi-play-fill me-1"></i> Modo TV
-                </a>
-                {% endif %}
-            </div>
+{% if documentos_vencidos > 0 %}
+<div class="dash-alert alert alert-danger shadow-sm">
+  <div class="dash-alert-icon text-danger"><i class="bi bi-exclamation-triangle-fill"></i></div>
+  <div><h5>Ação Necessária!</h5><p>Existem <strong>{{ documentos_vencidos }}</strong> documentos vencidos que precisam de renovação.</p></div>
+</div>
+{% endif %}
+
+{% include "dashboard/partials/_kpi_row.html" %}
+
+<div class="row g-4">
+  <div class="col-lg-7">
+    <div class="card dash-card shadow-sm h-100">
+      <div class="card-header"><h5><i class="bi bi-calendar-event text-danger me-2"></i>Próximos Vencimentos</h5></div>
+      <div class="p-0">
+        {% for doc in proximos_vencimentos %}
+        <div class="dash-list-item item-warning">
+          <div>
+            <div class="fw-bold">{{ doc.nome }}</div>
+            <small class="text-muted">Vence em <strong>{{ doc.data_vencimento|date:"d/m/Y" }}</strong> ({{ doc.data_vencimento|timeuntil }})</small>
+          </div>
+          <span class="badge bg-warning text-dark rounded-pill">ATENÇÃO</span>
         </div>
+        {% empty %}
+        {% include "dashboard/partials/_empty.html" with icone="bi-clipboard-check" titulo="Tudo em dia!" texto="Nenhum documento próximo do vencimento." %}
+        {% endfor %}
+      </div>
     </div>
-
-    <!-- Alerta -->
-    {% if documentos_vencidos > 0 %}
-    <div class="dash-alert alert alert-danger shadow-sm">
-        <div class="dash-alert-icon text-danger"><i class="bi bi-exclamation-triangle-fill"></i></div>
-        <div>
-            <h5>Ação Necessária!</h5>
-            <p>Existem <strong>{{ documentos_vencidos }}</strong> documentos vencidos que precisam de renovação imediata.</p>
-        </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card dash-card shadow-sm h-100">
+      <div class="card-header"><h5><i class="bi bi-pie-chart text-primary me-2"></i>Status</h5></div>
+      <div class="card-body">{% include "dashboard/partials/_status_bars.html" with itens=status_data %}</div>
     </div>
-    {% endif %}
-
-    <!-- KPIs -->
-    <div class="row g-3 mb-4">
-        <div class="col-md-4">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-primary"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-primary bg-opacity-10">
-                        <i class="bi bi-archive text-primary"></i>
-                    </div>
-                    <div>
-                        <div class="kpi-value text-primary">{{ total_documentos }}</div>
-                        <div class="kpi-label">Documentos Ativos</div>
-                    </div>
-                </div>
-            </div>
+  </div>
+  <div class="col-12">
+    <div class="card dash-card shadow-sm">
+      <div class="card-header"><h5><i class="bi bi-bell text-primary me-2"></i>Atualizados recentemente</h5></div>
+      <div class="p-0">
+        {% for doc in documentos_atualizados %}
+        <div class="dash-list-item">
+          <div>
+            <div class="fw-bold">{{ doc.nome }}</div>
+            <small class="text-muted">{{ doc.data_atualizacao|timesince }} atrás
+              {% if doc.responsavel %}· {{ doc.responsavel.get_full_name|default:doc.responsavel.username }}{% endif %}</small>
+          </div>
+          <span class="badge bg-primary bg-opacity-10 text-primary rounded-pill">{{ doc.get_status_display }}</span>
         </div>
-        <div class="col-md-4">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-danger"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-danger bg-opacity-10">
-                        <i class="bi bi-x-octagon text-danger"></i>
-                    </div>
-                    <div>
-                        <div class="kpi-value text-danger">{{ documentos_vencidos }}</div>
-                        <div class="kpi-label">Vencidos</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-warning"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-warning bg-opacity-10">
-                        <i class="bi bi-clock-history text-warning"></i>
-                    </div>
-                    <div>
-                        <div class="kpi-value text-warning">{{ documentos_a_vencer }}</div>
-                        <div class="kpi-label">A Vencer (30d)</div>
-                    </div>
-                </div>
-            </div>
-        </div>
+        {% empty %}
+        {% include "dashboard/partials/_empty.html" with titulo="Sem atualizações" texto="Nenhum documento atualizado nos últimos 7 dias." %}
+        {% endfor %}
+      </div>
     </div>
-
-    <div class="row g-4">
-        <!-- Próximos Vencimentos -->
-        <div class="col-lg-8">
-            <div class="card dash-card shadow-sm h-100">
-                <div class="card-header">
-                    <h5><i class="bi bi-calendar-event text-danger me-2"></i>Próximos Vencimentos</h5>
-                </div>
-                <div class="p-0">
-                    {% for doc in proximos_vencimentos %}
-                    <div class="dash-list-item item-warning">
-                        <div class="d-flex align-items-center gap-3">
-                            <i class="bi bi-clock text-warning" style="font-size: 1.25rem;"></i>
-                            <div>
-                                <div class="fw-bold" style="font-size: 0.9rem;">{{ doc.nome }}</div>
-                                <small class="text-muted">
-                                    Vence em: <strong>{{ doc.data_vencimento|date:"d/m/Y" }}</strong>
-                                    ({{ doc.data_vencimento|timeuntil }})
-                                </small>
-                            </div>
-                        </div>
-                        <span class="badge bg-warning text-dark rounded-pill">ATENÇÃO</span>
-                    </div>
-                    {% empty %}
-                    <div class="dash-empty">
-                        <i class="bi bi-clipboard-check"></i>
-                        <h6>Tudo em dia!</h6>
-                        <p>Nenhum documento próximo do vencimento.</p>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
-
-        <!-- Visão Geral -->
-        <div class="col-lg-4">
-            <div class="card dash-card shadow-sm h-100">
-                <div class="card-header">
-                    <h5><i class="bi bi-pie-chart text-primary me-2"></i>Visão Geral</h5>
-                </div>
-                <div class="card-body">
-                    {% for st in status_data %}
-                    <div class="status-row">
-                        <span class="status-row-label">{{ st.status }}</span>
-                        <span class="badge rounded-pill
-                            bg-{% if st.status == 'VENCIDO' %}danger{% elif st.status == 'A_VENCER' %}warning{% elif st.status == 'VIGENTE' %}success{% else %}primary{% endif %}">
-                            {{ st.total }}
-                        </span>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
-
-        <!-- Atualizados recentemente -->
-        <div class="col-12">
-            <div class="card dash-card shadow-sm">
-                <div class="card-header">
-                    <h5><i class="bi bi-bell text-primary me-2"></i>Atualizados recentemente</h5>
-                </div>
-                <div class="p-0">
-                    {% for doc in documentos_atualizados %}
-                    <div class="dash-list-item">
-                        <div class="d-flex align-items-center gap-3">
-                            <i class="bi bi-arrow-repeat text-primary" style="font-size: 1.25rem;"></i>
-                            <div>
-                                <div class="fw-bold" style="font-size: 0.9rem;">{{ doc.nome }}</div>
-                                <small class="text-muted">
-                                    {{ doc.data_atualizacao|timesince }} atrás
-                                    {% if doc.responsavel %}
-                                        · {{ doc.responsavel.get_full_name|default:doc.responsavel.username }}
-                                    {% endif %}
-                                </small>
-                            </div>
-                        </div>
-                        <span class="badge bg-primary bg-opacity-10 text-primary rounded-pill">
-                            {{ doc.get_status_display }}
-                        </span>
-                    </div>
-                    {% empty %}
-                    <div class="dash-empty">
-                        <i class="bi bi-inbox"></i>
-                        <h6>Sem atualizações</h6>
-                        <p>Nenhum documento atualizado nos últimos 7 dias.</p>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
-    </div>
+  </div>
+</div>
 {% endblock %}
+

@@ -1,0 +1,15 @@
+
+{% load l10n %}
+{% for s in itens %}
+<div class="mb-3">
+  <div class="d-flex justify-content-between small">
+    <span class="fw-semibold">{{ s.label }}</span>
+    <span>{{ s.total }} <span class="text-muted">({{ s.pct }}%)</span></span>
+  </div>
+  <div class="progress" style="height:6px;border-radius:50rem;">
+    <div class="progress-bar bg-{{ s.cor }}" style="width: {{ s.pct|unlocalize }}%"></div>
+  </div>
+</div>
+{% empty %}
+<div class="dash-empty"><i class="bi bi-inbox"></i><h6>Sem dados</h6></div>
+{% endfor %}

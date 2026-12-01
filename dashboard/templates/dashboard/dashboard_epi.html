@@ -1,253 +1,84 @@
 {% extends "dashboard/_base_dashboard.html" %}
-
 {% block dashboard_content %}
+{% include "dashboard/partials/_hero.html" with icone="bi-shield-check" subtitulo="Entregas, estoque e fluxo de equipamentos de proteção" %}
+{% include "dashboard/partials/_kpi_row.html" %}
 
-    <div class="dash-hero hero-blue">
-        <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
-            <div>
-                <h1><i class="bi bi-shield-check me-2"></i>{{ title }}</h1>
-                <p>Entregas, estoque e fluxo de equipamentos de proteção</p>
-            </div>
-            <div class="d-flex gap-2 no-print">
-                {% if not is_cycling %}
-                <a href="{% url 'dashboard:dashboard_geral' %}" class="btn btn-sm btn-outline-light"><i class="bi bi-arrow-left me-1"></i> Voltar</a>
-                {% endif %}
-                {% if is_cycling %}<span class="tv-badge"><i class="bi bi-broadcast"></i> MODO TV</span>
-                {% else %}<a href="?cycle=true" class="btn btn-sm btn-outline-light"><i class="bi bi-play-fill me-1"></i> Modo TV</a>{% endif %}
-            </div>
+<div class="row g-4 mb-4">
+  <div class="col-lg-6">
+    <div class="card dash-card shadow-sm h-100">
+      <div class="card-header"><h5><i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>Estoque Crítico</h5></div>
+      <div class="p-0">
+        {% for item in equipamentos_estoque_baixo %}
+        <div class="stock-item stock-critical">
+          <div><div class="fw-bold">{{ item.nome }}</div><small class="text-muted">Mínimo: {{ item.min }}</small></div>
+          <div class="stock-value"><div class="stock-value-num">{{ item.atual }}</div><div class="stock-value-label">Atual</div></div>
         </div>
+        {% empty %}
+        {% include "dashboard/partials/_empty.html" with icone="bi-check-circle text-success" titulo="Estoque Saudável" texto="Todos os itens acima do nível mínimo." %}
+        {% endfor %}
+      </div>
     </div>
-
-    <!-- KPIs -->
-    <div class="row g-3 mb-4">
-        <div class="col-md-6 col-xl-3">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-primary"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-primary bg-opacity-10"><i class="bi bi-box-seam text-primary"></i></div>
-                    <div><div class="kpi-value text-primary">{{ total_entregas }}</div><div class="kpi-label">Entregas</div></div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-6 col-xl-3">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-warning"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-warning bg-opacity-10"><i class="bi bi-pen text-warning"></i></div>
-                    <div><div class="kpi-value text-warning">{{ entregas_sem_assinatura }}</div><div class="kpi-label">Pendentes</div></div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-6 col-xl-3">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-danger"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-danger bg-opacity-10"><i class="bi bi-clock text-danger"></i></div>
-                    <div><div class="kpi-value text-danger">{{ entregas_vencimento_proximo }}</div><div class="kpi-label">Vencendo (30d)</div></div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-6 col-xl-3">
-            <div class="card kpi-card shadow-sm h-100">
-                <div class="kpi-indicator bg-success"></div>
-                <div class="card-body d-flex align-items-center gap-3">
-                    <div class="kpi-icon-wrapper bg-success bg-opacity-10"><i class="bi bi-arrow-down-circle text-success"></i></div>
-                    <div><div class="kpi-value text-success">{{ total_entradas }}</div><div class="kpi-label">Entradas</div></div>
-                </div>
-            </div>
-        </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card dash-card shadow-sm h-100">
+      <div class="card-header"><h5><i class="bi bi-arrow-left-right text-primary me-2"></i>Fluxo</h5></div>
+      <div class="flow-grid" style="flex:1;">
+        <div class="flow-col"><div class="flow-value text-success">{{ total_entradas }}</div><div class="flow-label">Entradas</div></div>
+        <div class="flow-col"><div class="flow-value text-danger">{{ total_saidas }}</div><div class="flow-label">Saídas</div></div>
+        <div class="flow-col"><div class="flow-value text-primary">{{ saldo_estoque }}</div><div class="flow-label">Saldo</div></div>
+      </div>
     </div>
+  </div>
+</div>
 
-    <div class="row g-4 mb-4">
-        <!-- Estoque Crítico -->
-        <div class="col-lg-6">
-            <div class="card dash-card shadow-sm h-100">
-                <div class="card-header" style="background: linear-gradient(135deg, #e74a3b, #be2617); color: #fff; border: none;">
-                    <h5 style="color: #fff;"><i class="bi bi-exclamation-triangle-fill me-2"></i>Estoque Crítico</h5>
-                </div>
-                <div class="p-0">
-                    {% if equipamentos_estoque_baixo %}
-                    {% for item in equipamentos_estoque_baixo %}
-                    <div class="stock-item stock-critical">
-                        <div>
-                            <div class="fw-bold" style="font-size: 0.9rem;">{{ item.nome }}</div>
-                            <small class="text-muted">Mínimo: {{ item.min }}</small>
-                        </div>
-                        <div class="stock-value">
-                            <div class="stock-value-num">{{ item.atual }}</div>
-                            <div class="stock-value-label">Atual</div>
-                        </div>
-                    </div>
-                    {% endfor %}
-                    {% else %}
-                    <div class="dash-empty">
-                        <i class="bi bi-check-circle text-success"></i>
-                        <h6 class="text-success">Estoque Saudável</h6>
-                        <p>Todos os itens acima do nível mínimo.</p>
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
-        </div>
+<div class="card dash-card shadow-sm mb-4">
+  <div class="card-header"><h5><i class="bi bi-clipboard-data text-primary me-2"></i>Resumo de Estoque por Equipamento</h5></div>
+  <div class="table-responsive">
+    <table class="table dash-table mb-0 align-middle">
+      <thead><tr><th>Equipamento</th><th class="text-center">Entradas</th><th class="text-center">Saídas</th><th class="text-center">Em Estoque</th><th class="text-center">Mínimo</th><th class="text-center">Status</th></tr></thead>
+      <tbody>
+        {% for item in resumo_equipamentos %}
+        <tr>
+          <td class="fw-semibold">{{ item.nome }}</td>
+          <td class="text-center text-success fw-bold">{{ item.entradas }}</td>
+          <td class="text-center text-danger fw-bold">{{ item.saidas }}</td>
+          <td class="text-center"><span class="badge bg-{{ item.cor }} {% if item.cor == 'warning' %}text-dark{% endif %} fs-6">{{ item.atual }}</span></td>
+          <td class="text-center text-muted">{{ item.min }}</td>
+          <td class="text-center"><span class="badge bg-{{ item.cor }} {% if item.cor == 'warning' %}text-dark{% endif %}"><i class="bi {{ item.status_icone }} me-1"></i>{{ item.status_label }}</span></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6">{% include "dashboard/partials/_empty.html" with titulo="Nenhum equipamento cadastrado" %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
 
-        <!-- Fluxo -->
-        <div class="col-lg-6">
-            <div class="card dash-card shadow-sm h-100">
-                <div class="card-header"><h5><i class="bi bi-arrow-left-right me-2 text-primary"></i>Fluxo</h5></div>
-                <div class="flow-grid" style="flex: 1;">
-                    <div class="flow-col">
-                        <div class="flow-value text-success">{{ total_entradas }}</div>
-                        <div class="flow-label">Entradas</div>
-                    </div>
-                    <div class="flow-col">
-                        <div class="flow-value" style="color: #858796;">{{ total_saidas }}</div>
-                        <div class="flow-label">Saídas</div>
-                    </div>
-                </div>
-                <div class="text-center py-3 border-top" style="border-color: #f0f2f5 !important;">
-                    <small class="text-muted">Monitoramento em tempo real do almoxarifado</small>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Resumo Estoque por Equipamento -->
-    <div class="row g-4 mb-4">
-        <div class="col-12">
-            <div class="card shadow-sm">
-                <div class="card-header bg-secundary border-bottom py-3">
-                    <h5 class="mb-0"><i class="bi bi-clipboard-data me-2 text-primary"></i>Resumo de Estoque por Equipamento</h5>
-                </div>
-                <div class="card-body p-0">
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>Equipamento</th>
-                                    <th class="text-center">
-                                        <i class="bi bi-arrow-down-circle text-success me-1"></i>Entradas
-                                    </th>
-                                    <th class="text-center">
-                                        <i class="bi bi-arrow-up-circle text-danger me-1"></i>Saídas
-                                    </th>
-                                    <th class="text-center">Em Estoque</th>
-                                    <th class="text-center">Mínimo</th>
-                                    <th class="text-center">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for item in resumo_equipamentos %}
-                                <tr>
-                                    <td class="fw-semibold">{{ item.nome }}</td>
-                                    <td class="text-center">
-                                        <span class="text-success fw-bold">{{ item.entradas }}</span>
-                                    </td>
-                                    <td class="text-center">
-                                        <span class="text-danger fw-bold">{{ item.saidas }}</span>
-                                    </td>
-                                    <td class="text-center">
-                                        {% if item.status == 'critico' %}
-                                            <span class="badge bg-danger fs-6">
-                                                <i class="bi bi-exclamation-triangle-fill me-1"></i>{{ item.atual }}
-                                            </span>
-                                        {% elif item.status == 'alerta' %}
-                                            <span class="badge bg-warning text-dark fs-6">
-                                                <i class="bi bi-exclamation-circle me-1"></i>{{ item.atual }}
-                                            </span>
-                                        {% else %}
-                                            <span class="badge bg-success fs-6">{{ item.atual }}</span>
-                                        {% endif %}
-                                    </td>
-                                    <td class="text-center">
-                                        <small class="text-muted">{{ item.min }}</small>
-                                    </td>
-                                    <td class="text-center">
-                                        {% if item.status == 'critico' %}
-                                            <span class="badge bg-danger"><i class="bi bi-x-circle me-1"></i>Crítico</span>
-                                        {% elif item.status == 'alerta' %}
-                                            <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-circle me-1"></i>Alerta</span>
-                                        {% else %}
-                                            <span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>OK</span>
-                                        {% endif %}
-                                    </td>
-                                </tr>
-                                {% empty %}
-                                <tr>
-                                    <td colspan="6" class="text-center py-4 text-muted">
-                                        <i class="bi bi-inbox fs-3 d-block mb-2"></i>
-                                        Nenhum equipamento cadastrado
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Movimentações Recentes -->
-    <div class="row g-4">
-        <div class="col-12">
-            <div class="card shadow-sm">
-                <div class="card-header bg-secundary d-flex justify-content-between align-items-center">
-                    <h5 class="mb-0"><i class="bi bi-clock-history me-2 text-primary"></i>Movimentações Recentes</h5>
-                    <small class="text-muted">Últimas 10</small>
-                </div>
-                <div class="card-body p-0">
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>Data</th>
-                                    <th>Equipamento</th>
-                                    <th class="text-center">Tipo</th>
-                                    <th class="text-center">Quantidade</th>
-                                    <th>Responsável</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for mov in movimentacoes_recentes %}
-                                <tr>
-                                    <td>
-                                        <small class="text-muted">{{ mov.data|date:"d/m/Y H:i" }}</small>
-                                    </td>
-                                    <td class="fw-semibold">{{ mov.equipamento.nome }}</td>
-                                    <td class="text-center">
-                                        {% if mov.tipo == 'ENTRADA' %}
-                                            <span class="badge bg-success">
-                                                <i class="bi bi-arrow-down-circle me-1"></i>Entrada
-                                            </span>
-                                        {% else %}
-                                            <span class="badge bg-danger">
-                                                <i class="bi bi-arrow-up-circle me-1"></i>Saída
-                                            </span>
-                                        {% endif %}
-                                    </td>
-                                    <td class="text-center">
-                                        <span class="fw-bold fs-6">{{ mov.quantidade }}</span>
-                                    </td>
-                                    <td>
-                                        <small>{{ mov.responsavel.get_full_name|default:mov.responsavel.username }}</small>
-                                    </td>
-                                </tr>
-                                {% empty %}
-                                <tr>
-                                    <td colspan="5" class="text-center py-4 text-muted">
-                                        <i class="bi bi-arrow-left-right fs-3 d-block mb-2"></i>
-                                        Nenhuma movimentação registrada
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
+<div class="card dash-card shadow-sm">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <h5 class="mb-0"><i class="bi bi-clock-history text-primary me-2"></i>Movimentações Recentes</h5><small class="text-muted">Últimas 10</small>
+  </div>
+  <div class="table-responsive">
+    <table class="table dash-table mb-0 align-middle">
+      <thead><tr><th>Data</th><th>Equipamento</th><th class="text-center">Tipo</th><th class="text-center">Qtd.</th><th>Responsável</th></tr></thead>
+      <tbody>
+        {% for mov in movimentacoes_recentes %}
+        <tr>
+          <td><small class="text-muted">{{ mov.data|date:"d/m/Y H:i" }}</small></td>
+          <td class="fw-semibold">{{ mov.equipamento.nome }}</td>
+          <td class="text-center">
+            {% if mov.tipo == 'ENTRADA' %}<span class="badge bg-success"><i class="bi bi-arrow-down-circle me-1"></i>Entrada</span>
+            {% else %}<span class="badge bg-danger"><i class="bi bi-arrow-up-circle me-1"></i>Saída</span>{% endif %}
+          </td>
+          <td class="text-center fw-bold">{{ mov.quantidade }}</td>
+          <td><small>{{ mov.responsavel.get_full_name|default:mov.responsavel.username|default:"—" }}</small></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5">{% include "dashboard/partials/_empty.html" with icone="bi-arrow-left-right" titulo="Nenhuma movimentação registrada" %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
 {% endblock %}
-
 

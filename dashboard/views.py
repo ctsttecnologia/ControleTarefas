@@ -10,8 +10,17 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.generic import TemplateView
-
+from .registry import dashboards_permitidos, get_config_tv
 from core.mixins import AppPermissionMixin
+
+from django.core.exceptions import PermissionDenied
+from django.shortcuts import redirect
+from django.urls import reverse
+from django.views.generic import FormView, View
+
+from .forms import PreferenciaPainelTVForm
+from .models import PreferenciaPainelTV
+from .registry import dashboards_permitidos, get_config_tv
 
 from .services import (
     get_metricas_geral,
@@ -91,17 +100,32 @@ class BaseDashboardView(LoginRequiredMixin, AppPermissionMixin, TemplateView):
             f"{self.__class__.__name__} deve implementar get_metricas(filial)."
         )
 
+
     def get_cycle_context(self):
-        """Retorna o contexto de rotação automática do carrossel."""
         is_cycling = self.request.GET.get('cycle') == 'true'
-        return {
+        ctx = {
             'is_cycling': is_cycling,
-            'next_dashboard_url': (
-                DASHBOARD_CYCLE.get(self.dashboard_url_name) if is_cycling else None
-            ),
-            'cycle_interval': CYCLE_INTERVAL_MS,
             'current_dashboard': self.dashboard_url_name,
+            'next_dashboard_url': None,
+            'cycle_interval': 15_000,
+            'cycle_total': 0,
+            'cycle_posicao': 0,
         }
+        if not is_cycling:
+            return ctx
+
+        seq, intervalo_ms = get_config_tv(self.request.user)
+        urls = [d['url'] for d in seq]
+        if not urls:
+            return ctx
+        idx = urls.index(self.dashboard_url_name) if self.dashboard_url_name in urls else -1
+        ctx.update({
+            'next_dashboard_url': urls[(idx + 1) % len(urls)],
+            'cycle_interval': intervalo_ms,
+            'cycle_total': len(urls),
+            'cycle_posicao': idx + 1,
+        })
+        return ctx
 
     def dispatch(self, request, *args, **kwargs):
         """Verifica filial ativa ANTES de processar a view."""
@@ -123,6 +147,48 @@ class BaseDashboardView(LoginRequiredMixin, AppPermissionMixin, TemplateView):
     def get_title(self):
         return self.title or 'Dashboard'
 
+class ModoTVIniciarView(LoginRequiredMixin, View):
+    """Abre o primeiro painel selecionado já em modo carrossel."""
+    def get(self, request):
+        seq, _ = get_config_tv(request.user)
+        if not seq:
+            raise PermissionDenied('Nenhum painel disponível para o seu usuário.')
+        return redirect(f"{reverse(seq[0]['url'])}?cycle=true")
+
+class PreferenciaPainelTVView(LoginRequiredMixin, FormView):
+    template_name = 'dashboard/preferencia_tv.html'
+    form_class = PreferenciaPainelTVForm
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and not dashboards_permitidos(request.user):
+            raise PermissionDenied
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form_kwargs(self):
+        kw = super().get_form_kwargs()
+        kw['user'] = self.request.user
+        return kw
+
+    def get_initial(self):
+        pref = PreferenciaPainelTV.objects.filter(usuario=self.request.user).first()
+        permitidos = [d['key'] for d in dashboards_permitidos(self.request.user)]
+        return {
+            'paineis': (pref.paineis if pref and pref.paineis else permitidos),
+            'intervalo_segundos': pref.intervalo_segundos if pref else 15,
+        }
+
+    def form_valid(self, form):
+        PreferenciaPainelTV.objects.update_or_create(
+            usuario=self.request.user,
+            defaults={
+                'paineis': form.cleaned_data['paineis'],
+                'intervalo_segundos': form.cleaned_data['intervalo_segundos'],
+            },
+        )
+        messages.success(self.request, 'Preferências do Modo TV salvas.')
+        if 'iniciar' in self.request.POST:
+            return redirect('dashboard:modo_tv')
+        return redirect('dashboard:preferencia_tv')
 
 # =====================================================================
 # VIEW: DASHBOARD GERAL
@@ -149,6 +215,7 @@ class DashboardTreinamentosView(BaseDashboardView):
     permission_required = 'dashboard.view_dashboard_treinamentos'
     dashboard_url_name = 'dashboard:dashboard_treinamentos'
     title = 'Dashboard Treinamentos'
+    
 
     def get_metricas(self, filial):
         return get_metricas_treinamentos(filial, dias_alerta=15)
@@ -193,9 +260,7 @@ class DashboardDocumentosView(BaseDashboardView):
     title = 'Dashboard Documentos'
 
     def get_metricas(self, filial):
-        metricas = get_metricas_documentos(filial, dias_alerta=30)
-        metricas['documentos_atualizados'] = get_documentos_atualizados(filial)
-        return metricas
+        return get_metricas_documentos(filial, dias_alerta=30)   # sem consulta duplicada
 
 
 # =====================================================================
@@ -203,6 +268,7 @@ class DashboardDocumentosView(BaseDashboardView):
 # =====================================================================
 
 class DashboardPgrView(BaseDashboardView):
+    template_name = 'dashboard/dashboard_pgr.html'
     permission_required = 'dashboard.view_dashboard_pgr'
     dashboard_url_name = 'dashboard:dashboard_pgr'
     title = 'Dashboard PGR'
@@ -219,12 +285,6 @@ class DashboardPgrView(BaseDashboardView):
     def get_metricas(self, filial):
         return get_metricas_pgr(filial)
 
-    def get_template_names(self):
-        """PGR usa template fullscreen quando em modo carrossel."""
-        is_cycling = self.request.GET.get('cycle') == 'true'
-        if is_cycling:
-            return ['dashboard/dashboard_pgr_fullscreen.html']
-        return ['dashboard/dashboard_pgr.html']
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
