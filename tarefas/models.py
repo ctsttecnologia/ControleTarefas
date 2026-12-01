@@ -19,14 +19,13 @@ class Tarefas(models.Model):
     """
 
     STATUS_CHOICES = [
-        ('programada',  'programada'),
+        ('programada',  'Programada'),
         ('pendente',  'Pendente'),
         ('andamento', 'Em Andamento'),
         ('pausada',   'Pausada'),
         ('concluida', 'Concluída'),
         ('atrasada',  'Atrasada'),
         ('cancelada', 'Cancelada'),
-        ('programada', 'Programada'),
     ]
 
     PRIORIDADE_CHOICES = [
