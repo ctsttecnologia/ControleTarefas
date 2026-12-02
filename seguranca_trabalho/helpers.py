@@ -8,6 +8,15 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 
+def _desempacotar(res):
+    """Padroniza o retorno de entrada()/saida() como (movimento, criado)."""
+    if isinstance(res, tuple) and len(res) == 2 and isinstance(res[1], bool):
+        return res
+    if isinstance(res, (list, tuple)):
+        return (res[0] if res else None), bool(res)
+    return res, res is not None
+
+
 def registrar_movimentacao_estoque(
     equipamento, tipo, quantidade, responsavel, justificativa,
     filial=None, entrega_associada=None, chave=None, tipo_v2=None,
@@ -23,12 +32,15 @@ def registrar_movimentacao_estoque(
     from .models import MovimentacaoEstoque
 
     filial = filial or equipamento.filial
+    if filial is None:
+        raise ValidationError(f"'{equipamento.nome}' sem filial definida.")
+
     mat = Material.objects.filter(equipamento_epi=equipamento).first()
-    if not mat:
+    if mat is None:
         raise ValidationError(
-            f"'{equipamento.nome}' não possui Material vinculado em Suprimentos. "
-            "Cadastre/vincule antes de movimentar."
+            f"'{equipamento.nome}' não possui Material vinculado em Suprimentos."
         )
+
 
     T = MovimentoEstoque.Tipo
     chave = chave or f"SST-{uuid.uuid4()}"
@@ -40,13 +52,13 @@ def registrar_movimentacao_estoque(
 
     with transaction.atomic():
         if tipo == "ENTRADA":
-            _, criado = estoque.entrada(tipo=tipo_v2 or T.AJUSTE_ENTRADA, **kw)
+            _, criado = _desempacotar(estoque.entrada(tipo=tipo_v2 or T.AJUSTE_ENTRADA, **kw))
         elif tipo == "SAIDA":
             func = getattr(getattr(entrega_associada, "ficha", None), "funcionario", None)
-            _, criado = estoque.saida(
+            _, criado = _desempacotar(estoque.saida(
                 tipo=tipo_v2 or (T.SAIDA if entrega_associada else T.AJUSTE_SAIDA),
                 funcionario=func, **kw,
-            )  # saida() valida saldo com lock e levanta ValidationError
+            ))
         else:
             raise ValidationError(f"Tipo inválido: {tipo}")
 
