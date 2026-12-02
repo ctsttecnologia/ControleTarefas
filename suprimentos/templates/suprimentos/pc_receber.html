@@ -1,0 +1,48 @@
+
+{% extends "base.html" %}
+{% load suprimentos_tags %}
+{% block content %}
+<h2>Receber PC {{ pc.numero }} — {{ pc.fornecedor }}</h2>
+
+{% if not recebivel %}
+  <div class="alert alert-warning">Status atual: {{ pc.get_status_display }}. Recebimento indisponível.</div>
+{% elif not itens %}
+  <div class="alert alert-info">Todos os itens já foram recebidos.</div>
+{% else %}
+<form method="post" onsubmit="this.querySelector('[type=submit]').disabled=true">
+  {% csrf_token %}
+  <input type="hidden" name="ref" value="{{ ref }}">
+
+  <div class="row mb-3">
+    <div class="col"><label>Nota fiscal</label>
+      <input name="nota_fiscal" class="form-control" value="{{ post.nota_fiscal|default:pc.numero_nota_fiscal|default:'' }}"></div>
+    <div class="col"><label>Data NF</label>
+      <input type="date" name="data_nf" class="form-control" value="{{ post.data_nf|default:'' }}"></div>
+  </div>
+
+  <table class="table table-sm">
+    <thead><tr><th>Material</th><th>Pedido</th><th>Recebido</th><th>Saldo</th>
+      <th>Receber</th><th>Lote</th><th>Validade</th></tr></thead>
+    <tbody>
+    {% for item in itens %}
+      <tr>
+        <td>{{ item.material }}</td>
+        <td>{{ item.quantidade }}</td>
+        <td>{{ item.quantidade_recebida }}</td>
+        <td>{{ item.saldo }}</td>
+        <td><input name="qtd_{{ item.pk }}" class="form-control" inputmode="decimal"
+                   value="{% get_post post 'qtd_' item.pk %}" placeholder="0"></td>
+        <td><input name="lote_{{ item.pk }}" class="form-control" maxlength="100"
+                   value="{% get_post post 'lote_' item.pk %}"></td>
+        <td><input type="date" name="validade_{{ item.pk }}" class="form-control"
+                   value="{% get_post post 'validade_' item.pk %}"
+                   {% if item.material.classificacao == "EPI" %}required{% endif %}></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <button type="submit" class="btn btn-primary">Confirmar recebimento</button>
+  <a href="{{ pc.get_absolute_url }}" class="btn btn-secondary">Cancelar</a>
+</form>
+{% endif %}
+{% endblock %}

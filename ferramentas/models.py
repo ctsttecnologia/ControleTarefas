@@ -1,8 +1,12 @@
 
 # ferramentas/models.py
+from decimal import Decimal
+
 from django.core.exceptions import ValidationError
 from core.models import AssinavelMixin, TokenAssinaturaRemota
+import departamento_pessoal
 from suprimentos.models import PedidoCompra
+#from suprimentos.PedidoCompra import PedidoCompra
 from usuario.models import Filial
 import qrcode
 from io import BytesIO
@@ -14,7 +18,6 @@ from django.urls import reverse
 from django.utils import timezone
 from core.managers import FilialQuerySet, FilialManager
 from departamento_pessoal.models import Funcionario
-from django.conf import settings
 from django.core.files.storage import default_storage
 
 
@@ -25,6 +28,67 @@ def raw_storage():
     from cloudinary_storage.storage import RawMediaCloudinaryStorage
     return RawMediaCloudinaryStorage()
 
+
+class QRCodeMixin(models.Model):
+    """Gera o QR e o refaz se o código mudar."""
+    QR_PREFIX = "qr_code"
+
+    class Meta:
+        abstract = True
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        inst = super().from_db(db, field_names, values)
+        inst._codigo_original = inst.__dict__.get("codigo_identificacao")
+        return inst
+
+    def qr_payload(self):
+        raise NotImplementedError
+
+    def _atualizar_qr(self):
+        mudou = getattr(self, "_codigo_original", None) not in (None, self.codigo_identificacao)
+        if not self.codigo_identificacao or (self.qr_code and not mudou):
+            return
+        if self.qr_code and mudou:
+            self.qr_code.delete(save=False)
+        qr = qrcode.QRCode(version=1, error_correction=qrcode.constants.ERROR_CORRECT_L,
+                           box_size=10, border=4)
+        qr.add_data(self.qr_payload())
+        qr.make(fit=True)
+        buf = BytesIO()
+        qr.make_image(fill_color="black", back_color="white").save(buf, "PNG")
+        buf.seek(0)
+        self.qr_code.save(f"{self.QR_PREFIX}-{self.codigo_identificacao}.png", File(buf), save=False)
+        self._codigo_original = self.codigo_identificacao
+
+
+class FerramentaQuerySet(FilialQuerySet):
+    def ativas(self):
+        return self.exclude(status__in=Ferramenta.STATUS_BAIXADOS)
+
+    def disponiveis(self):
+        return (self.filter(status=Ferramenta.Status.DISPONIVEL)
+                .exclude(mala__status=MalaFerramentas.Status.EM_USO))
+
+    def em_uso(self):
+        return self.filter(Q(status=Ferramenta.Status.EM_USO) |
+                           Q(mala__status=MalaFerramentas.Status.EM_USO))
+
+    def com_qr_code(self):
+        return self.exclude(Q(qr_code__isnull=True) | Q(qr_code=""))
+
+    def sem_qr_code(self):
+        return self.filter(Q(qr_code__isnull=True) | Q(qr_code=""))
+
+    def ferramentas_disponiveis_para_mala(self, mala_instance_pk=None):
+        q = Q(mala__isnull=True)
+        if mala_instance_pk:
+            q |= Q(mala__pk=mala_instance_pk)
+        return self.filter(q).ativas()
+
+
+class FerramentaManager(FilialManager.from_queryset(FerramentaQuerySet)):
+    """Preserva o filtro de filial do FilialManager."""
 
 # =============================================================================
 # QUERYSETS E MANAGERS CUSTOMIZADOS
@@ -70,9 +134,9 @@ class FerramentaQuerySet(FilialQuerySet):
         return self.filter(sem_mala).distinct()
 
 
-class FerramentaManager(FilialManager):
+class FerramentaManager(FilialManager.from_queryset(FerramentaQuerySet)):
     """Manager que usa o FerramentaQuerySet."""
-
+    pass
     def get_queryset(self):
         return FerramentaQuerySet(self.model, using=self._db)
 
@@ -87,7 +151,7 @@ class FerramentaManager(FilialManager):
 # =============================================================================
 
 class MalaFerramentas(models.Model):
-    """Kit/conjunto de ferramentas que podem ser retiradas juntas."""
+    QR_PREFIX = "qr_code_mala"
 
     class Status(models.TextChoices):
         DISPONIVEL = 'disponivel', 'Disponível'
@@ -103,7 +167,6 @@ class MalaFerramentas(models.Model):
         max_length=20, choices=Status.choices,
         default=Status.DISPONIVEL, db_index=True
     )
-    quantidade = models.PositiveIntegerField(default=1, verbose_name="Quantidade de Itens")
     qr_code = models.ImageField(
         upload_to='qrcodes/malas/', blank=True,
         verbose_name="QR Code da Mala"
@@ -134,9 +197,15 @@ class MalaFerramentas(models.Model):
     def esta_disponivel(self):
         return self.status == self.Status.DISPONIVEL
 
+    def qr_payload(self):
+        return f"MALA_ID:{self.codigo_identificacao}"
+
+    @property
+    def quantidade(self):
+        return self.itens.count()
+
     def save(self, *args, **kwargs):
-        if self.codigo_identificacao and not self.qr_code:
-            self._gerar_qr_code(f"MALA_ID:{self.codigo_identificacao}", prefix='qr_code_mala')
+        self._atualizar_qr()
         super().save(*args, **kwargs)
 
     def _gerar_qr_code(self, data, prefix='qr_code'):
@@ -162,14 +231,17 @@ class MalaFerramentas(models.Model):
 # FERRAMENTA
 # =============================================================================
 
-class Ferramenta(models.Model):
-    """Ferramenta individual do estoque da empresa."""
-
+class Ferramenta(QRCodeMixin):
     class Status(models.TextChoices):
-        DISPONIVEL = 'disponivel', 'Disponível'
-        EM_USO = 'em_uso', 'Em Uso'
-        EM_MANUTENCAO = 'em_manutencao', 'Em Manutenção'
-        DESCARTADA = 'descartada', 'Descartada'
+        DISPONIVEL = "disponivel", "Disponível"
+        EM_USO = "em_uso", "Em Uso"
+        EM_MANUTENCAO = "em_manutencao", "Em Manutenção"
+        PENDENTE_PATRIMONIO = "pendente_patrimonio", "Pendente de Patrimônio"
+        AVARIADA = "avariada", "Avariada"
+        EXTRAVIADA = "extraviada", "Extraviada"
+        DESCARTADA = "descartada", "Descartada"
+
+    STATUS_BAIXADOS = (Status.DESCARTADA, Status.EXTRAVIADA)
 
     # Identificação
     nome = models.CharField(max_length=100, verbose_name="Nome da Ferramenta")
@@ -181,7 +253,6 @@ class Ferramenta(models.Model):
         max_length=50, unique=True,
         verbose_name="Código de Identificação (Série/QR)"
     )
-
     # Especificações técnicas
     fabricante_marca = models.CharField(max_length=50, blank=True, null=True, verbose_name="Fabricante/Marca")
     modelo = models.CharField(max_length=50, blank=True, null=True, verbose_name="Modelo")
@@ -189,8 +260,6 @@ class Ferramenta(models.Model):
     tamanho_polegadas = models.CharField(max_length=20, blank=True, null=True, verbose_name="Tamanho/Polegada")
     numero_laudo_tecnico = models.CharField(max_length=20, blank=True, null=True, verbose_name="Nº Laudo Técnico")
 
-    # Controle
-    quantidade = models.PositiveIntegerField(default=0, verbose_name="Quantidade")
     localizacao_padrao = models.CharField(
         max_length=100, verbose_name="Localização Padrão",
         help_text="Ex: Armário A, Gaveta 3"
@@ -230,6 +299,17 @@ class Ferramenta(models.Model):
         null=True, blank=True,
         verbose_name="Mala de Ferramentas"
     )
+    quantidade = models.PositiveIntegerField(default=0, verbose_name="Quantidade (obsoleto)")
+    material = models.ForeignKey("suprimentos.Material", on_delete=models.PROTECT,
+                                 null=True, blank=True, related_name="ferramentas",
+                                 limit_choices_to={"classificacao": "FERRAMENTA",
+                                                   "controle": "PATRIMONIO"})
+    item_pedido_compra = models.ForeignKey("suprimentos.ItemPedidoCompra",
+                                           on_delete=models.PROTECT, null=True, blank=True,
+                                           related_name="ferramentas_geradas")
+    valor_aquisicao = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    pedido_compra_origem = models.ForeignKey("suprimentos.PedidoCompra",
+                                             on_delete=models.SET_NULL, null=True, blank=True)
 
     objects = FerramentaManager()
 
@@ -290,31 +370,15 @@ class Ferramenta(models.Model):
 
     # --- Save com geração de QR Code ---
 
+    def qr_payload(self):
+        url = self.get_scan_url()
+        return f"{getattr(settings, 'SITE_URL', '')}{url}"
+
     def save(self, *args, **kwargs):
-        identifier = self.codigo_identificacao or self.patrimonio
-        if identifier and not self.qr_code:
-            qr_url = f"{settings.SITE_URL}{self.get_scan_url()}" if hasattr(settings, 'SITE_URL') else self.get_scan_url()
-            self._gerar_qr_code(qr_url)
+        self._atualizar_qr()
         super().save(*args, **kwargs)
 
-    def _gerar_qr_code(self, data):
-        qr = qrcode.QRCode(
-            version=1,
-            error_correction=qrcode.constants.ERROR_CORRECT_L,
-            box_size=10, border=4
-        )
-        qr.add_data(data)
-        qr.make(fit=True)
-        qr_img = qr.make_image(fill_color="black", back_color="white")
-
-        buffer = BytesIO()
-        qr_img.save(buffer, 'PNG')
-        buffer.seek(0)
-
-        fname = f'qr_code-{self.codigo_identificacao}.png'
-        self.qr_code.save(fname, File(buffer), save=False)
-
-
+    
 # =============================================================================
 # ATIVIDADE (LOG)
 # =============================================================================
@@ -422,6 +486,18 @@ class Movimentacao(models.Model):
         blank=True, null=True, verbose_name="Recebido por"
     )
     condicoes_devolucao = models.TextField(blank=True, null=True, verbose_name="Condições na Devolução")
+
+    funcionario = models.ForeignKey(
+        "departamento_pessoal.Funcionario", on_delete=models.PROTECT,
+        null=True, blank=True,  # tornar obrigatório após migrar dados
+        related_name="movimentacoes_ferramentas", verbose_name="Funcionário Responsável",
+    )
+    retirado_por = models.ForeignKey(  # usuário que REGISTROU
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        related_name="ferramentas_retiradas", verbose_name="Registrado por",
+    )
+    chave_ativa = models.CharField(max_length=30, null=True, blank=True,
+                                   unique=True, editable=False)
     
     # Controle
     filial = models.ForeignKey(
@@ -466,6 +542,13 @@ class Movimentacao(models.Model):
         if item:
             return f"Retirada de '{item}' por {self.retirado_por.get_username()}"
         return f"Movimentação #{self.pk}"
+
+    def save(self, *args, **kwargs):
+        if self.data_devolucao is None:
+            self.chave_ativa = f"F{self.ferramenta_id}" if self.ferramenta_id else f"M{self.mala_id}"
+        else:
+            self.chave_ativa = None
+        super().save(*args, **kwargs)
 
     @property
     def item_movimentado(self):
@@ -513,19 +596,15 @@ class TermoDeResponsabilidade(AssinavelMixin, models.Model):
         DEVOLVIDO = 'devolvido', 'Devolvido'
         ESTORNADO = 'estornado', 'Estornado'
 
-    contrato = models.CharField(max_length=200, verbose_name="Contrato")
-    responsavel = models.ForeignKey(
-        Funcionario, on_delete=models.PROTECT,
-        related_name='termos_responsabilidade',
-        verbose_name="Responsável"
-    )
-    separado_por = models.ForeignKey(
-        Funcionario, on_delete=models.SET_NULL,
-        null=True, blank=True,
-        related_name='termos_separados',
-        verbose_name="Separado por (Coordenador)"
-    )
-    data_emissao = models.DateField(default=timezone.now, verbose_name="Data de Emissão")
+    contrato = models.CharField(max_length=200, blank=True, verbose_name="Contrato (obsoleto)")
+    contrato_ref = models.ForeignKey("suprimentos.Contrato", on_delete=models.PROTECT,
+                                     null=True, blank=True, related_name="termos_ferramentas",
+                                     verbose_name="Contrato")
+    responsavel = models.ForeignKey("departamento_pessoal.Funcionario", on_delete=models.PROTECT,
+                                    related_name="termos_responsabilidade")
+    separado_por = models.ForeignKey("departamento_pessoal.Funcionario", on_delete=models.SET_NULL,
+                                     null=True, blank=True, related_name="termos_separados")
+    data_emissao = models.DateField(default=timezone.localdate)
     tipo_uso = models.CharField(max_length=30, choices=TipoUso.choices, verbose_name="Tipo de Uso")
     status = models.CharField(
         max_length=20, choices=StatusTermo.choices,

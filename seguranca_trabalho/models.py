@@ -1,6 +1,6 @@
 # Modelos para Segurança do Trabalho - Controle de EPIs, Fichas de EPI, Entregas e Movimentações de Estoque
 from datetime import date, timedelta
-
+from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
@@ -11,7 +11,7 @@ from django.utils.translation import gettext_lazy as _
 from django_cryptography.fields import encrypt
 from core.managers import FilialManager
 from departamento_pessoal.models import Cargo
-from suprimentos.models import PedidoCompra
+
 from usuario.models import Filial
 from core.models import AssinavelMixin
 
@@ -309,7 +309,7 @@ class FichaEPI(models.Model):
 class EntregaEPI(AssinavelMixin, models.Model):
     ficha = models.ForeignKey(FichaEPI, on_delete=models.PROTECT, related_name='entregas')
     equipamento = models.ForeignKey(Equipamento, on_delete=models.PROTECT, verbose_name=_("Equipamento"))
-    quantidade = models.PositiveIntegerField(default=1, verbose_name=_("Quantidade"))
+    quantidade = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
     lote = models.CharField(max_length=100, blank=True, verbose_name=_("Lote de Fabricação"))
     numero_serie = models.CharField(max_length=100, blank=True, verbose_name=_("Número de Série"))
     data_entrega = models.DateField(default=date.today, verbose_name=_("Data de Recebimento"))
@@ -324,7 +324,7 @@ class EntregaEPI(AssinavelMixin, models.Model):
     criado_em = models.DateTimeField(default=timezone.now, verbose_name=_("Data do Registro"))
     consentimento_lgpd_em = models.DateTimeField(null=True, blank=True, verbose_name="Consentimento registrado em")
     consentimento_lgpd_ip = models.GenericIPAddressField(null=True, blank=True, verbose_name="IP do consentimento")
-
+    ca_entregue = models.CharField(_("CA na Entrega"), max_length=50, blank=True, editable=False)
     filial = models.ForeignKey(
         Filial,
         on_delete=models.PROTECT,
@@ -365,6 +365,24 @@ class EntregaEPI(AssinavelMixin, models.Model):
         self.consentimento_lgpd_ip = ip
         self.save(update_fields=['consentimento_lgpd_em', 'consentimento_lgpd_ip'])
 
+    def clean(self):
+        super().clean()
+        eq = self.equipamento if self.equipamento_id else None
+        if not eq:
+            return
+        if not eq.ativo:
+            raise ValidationError({"equipamento": _("Equipamento inativo.")})
+        ref = self.data_entrega or timezone.localdate()
+        if eq.data_validade_ca and eq.data_validade_ca < ref:
+            raise ValidationError({"equipamento": _(
+                f"CA {eq.certificado_aprovacao} vencido em {eq.data_validade_ca:%d/%m/%Y} (NR-6)."
+            )})
+
+    def save(self, *args, **kwargs):
+        if not self.pk and self.equipamento_id:
+            self.ca_entregue = self.equipamento.certificado_aprovacao
+        super().save(*args, **kwargs)
+
     @property
     def data_vencimento_uso(self):
         if self.data_entrega and self.equipamento.vida_util_dias:
@@ -385,139 +403,105 @@ class EntregaEPI(AssinavelMixin, models.Model):
 
 class MovimentacaoEstoque(models.Model):
     class Tipo(models.TextChoices):
-        ENTRADA = 'ENTRADA', _('Entrada')
-        SAIDA = 'SAIDA', _('Saída')
-        AJUSTE = 'AJUSTE', _('Ajuste')
+        ENTRADA = "ENTRADA", _("Entrada")
+        SAIDA = "SAIDA", _("Saída")
+        AJUSTE_ENTRADA = "AJUSTE_ENTRADA", _("Ajuste (+)")
+        AJUSTE_SAIDA = "AJUSTE_SAIDA", _("Ajuste (−)")
 
-    # Campos imutáveis após criação
-    CAMPOS_IMUTAVEIS = ('equipamento', 'tipo', 'quantidade', 'delta', 'data')
+    SINAL = {Tipo.ENTRADA: 1, Tipo.AJUSTE_ENTRADA: 1, Tipo.SAIDA: -1, Tipo.AJUSTE_SAIDA: -1}
+    CAMPOS_IMUTAVEIS = ("equipamento_id", "tipo", "quantidade", "data", "custo_unitario", "lote")
+    MOVIMENTACAO = Tipo.choices  # retrocompatível
 
-    # Alias retrocompatível — mantém código antigo funcionando
-    MOVIMENTACAO = Tipo.choices
-
-    equipamento = models.ForeignKey(
-        Equipamento,
-        on_delete=models.PROTECT,
-        related_name='movimentacoes_estoque',
-        verbose_name=_("Equipamento"),
+    equipamento = models.ForeignKey(Equipamento, on_delete=models.PROTECT,
+                                    related_name="movimentacoes_estoque")
+    tipo = models.CharField(max_length=15, choices=Tipo.choices)
+    quantidade = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    pedido_compra_origem = models.ForeignKey("suprimentos.PedidoCompra",
+                                             on_delete=models.SET_NULL, null=True, blank=True)
+    item_pedido_compra = models.ForeignKey(
+        "suprimentos.ItemPedidoCompra", on_delete=models.PROTECT,
+        null=True, blank=True, related_name="movimentos_epi",
     )
-    tipo = models.CharField(max_length=7, choices=Tipo.choices, verbose_name=_("Tipo"))
-    quantidade = models.IntegerField(
-        validators=[MinValueValidator(1)],
-        verbose_name=_("Quantidade"),
-    )
-
-    pedido_compra_origem = models.ForeignKey(PedidoCompra, on_delete=models.SET_NULL, null=True, blank=True)
-    
-    fornecedor = models.ForeignKey(
-        'suprimentos.Parceiro',
-        on_delete=models.PROTECT,
-        limit_choices_to={'eh_fornecedor': True},
-        related_name='movimentacoes_por_fornecedor',
-        null=True, blank=True,
-        verbose_name=_("Fornecedor"),
-    )
-    lote = models.CharField(max_length=100, blank=True, verbose_name=_("Lote"))
-    data_validade_fabricante = models.DateField(
-        null=True, blank=True,
-        verbose_name=_("Validade do Produto (Fabricante)"),
-    )
-    custo_unitario = models.DecimalField(
-        max_digits=10, decimal_places=2, default=0.00,
-        verbose_name=_("Custo Unitário"),
-    )
-    data = models.DateTimeField(default=timezone.now, null=True, blank=True, verbose_name=_("Data"))
-    responsavel = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        verbose_name=_("Responsável"),
-    )
-    justificativa = models.CharField(max_length=255, blank=True, verbose_name=_("Justificativa"))
-    entrega_associada = models.ForeignKey(
-        'EntregaEPI',
-        on_delete=models.SET_NULL,
-        null=True, blank=True,
-        related_name='movimentacoes',
-        verbose_name=_("Entrega Associada"),
-    )
-    filial = models.ForeignKey(
-        Filial,
-        on_delete=models.PROTECT,
-        related_name='movimentacaoestoques',
-        verbose_name=_("Filial"),
-        null=True,
-        blank=False,
-    )
+    chave_idempotencia = models.CharField(max_length=80, unique=True, null=True,
+                                          blank=True, editable=False)
+    fornecedor = models.ForeignKey("suprimentos.Parceiro", on_delete=models.PROTECT,
+                                   limit_choices_to={"eh_fornecedor": True},
+                                   related_name="movimentacoes_por_fornecedor",
+                                   null=True, blank=True)
+    lote = models.CharField(max_length=100, blank=True)
+    data_validade_fabricante = models.DateField(null=True, blank=True)
+    custo_unitario = models.DecimalField(max_digits=12, decimal_places=4, default=Decimal("0"))
+    data = models.DateTimeField(default=timezone.now)
+    responsavel = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    justificativa = models.CharField(max_length=255, blank=True)
+    entrega_associada = models.ForeignKey("EntregaEPI", on_delete=models.SET_NULL,
+                                          null=True, blank=True, related_name="movimentacoes")
+    filial = models.ForeignKey(Filial, on_delete=models.PROTECT,
+                               related_name="movimentacaoestoques", null=True, blank=False)
 
     objects = FilialManager()
 
     class Meta:
         verbose_name = _("Movimentação de Estoque")
         verbose_name_plural = _("Movimentações de Estoque")
-        ordering = ['-data']
+        ordering = ["-data"]
         indexes = [
-            models.Index(fields=['equipamento', '-data']),
-            models.Index(fields=['filial', '-data']),
-            models.Index(fields=['tipo', '-data']),
+            models.Index(fields=["equipamento", "-data"]),
+            models.Index(fields=["filial", "-data"]),
+            models.Index(fields=["tipo", "-data"]),
+            models.Index(fields=["equipamento", "data_validade_fabricante"]),  # FEFO
         ]
 
     def __str__(self):
         return f"{self.get_tipo_display()} - {self.equipamento} ({self.quantidade})"
 
-    # ---------------------------------------------------------------
-    # Regras de integridade
-    # ---------------------------------------------------------------
+    @property
+    def delta(self):
+        return self.SINAL[self.tipo] * self.quantidade
+
     def clean(self):
         super().clean()
-
-        # 1) Quantidade precisa ser positiva
-        if self.quantidade is None or self.quantidade <= 0:
-            raise ValidationError({'quantidade': 'A quantidade deve ser maior que zero.'})
-
-        # 2) Coerência entre tipo e delta
-        if self.tipo == 'ENTRADA' and self.delta != self.quantidade:
-            raise ValidationError({'delta': 'Para ENTRADA, delta deve ser igual a quantidade.'})
-        if self.tipo == 'SAIDA' and self.delta != -self.quantidade:
-            raise ValidationError({'delta': 'Para SAIDA, delta deve ser igual a -quantidade.'})
-
-        # 3) Imutabilidade após persistência
+        if self.tipo in (self.Tipo.AJUSTE_ENTRADA, self.Tipo.AJUSTE_SAIDA) and not self.justificativa:
+            raise ValidationError({"justificativa": _("Ajuste exige justificativa.")})
         if self.pk:
-            original = type(self).objects.filter(pk=self.pk).first()
-            if original is not None:
-                alterados = [
-                    campo for campo in self.CAMPOS_IMUTAVEIS
-                    if getattr(original, f'{campo}_id' if campo == 'equipamento' else campo)
-                       != getattr(self, f'{campo}_id' if campo == 'equipamento' else campo)
-                ]
+            original = type(self)._base_manager.filter(pk=self.pk).first()
+            if original:
+                alterados = [c for c in self.CAMPOS_IMUTAVEIS
+                             if getattr(original, c) != getattr(self, c)]
                 if alterados:
                     raise ValidationError(
-                        "Movimentação de estoque é imutável. "
-                        f"Campos alterados não permitidos: {', '.join(alterados)}. "
-                        "Para corrigir, registre uma movimentação de AJUSTE contrária."
+                        f"Movimentação imutável ({', '.join(alterados)}). Registre um AJUSTE."
                     )
 
     def save(self, *args, **kwargs):
-        # Garante que clean() seja sempre executado, inclusive fora de Forms/Admin
         self.full_clean()
         super().save(*args, **kwargs)
 
-    @property
-    def delta(self):
-        """Variação que esta movimentação aplica ao estoque."""
-        if self.tipo == self.Tipo.ENTRADA:
-            return self.quantidade
-        if self.tipo == self.Tipo.SAIDA:
-            return -self.quantidade
-        # AJUSTE: trata como entrada (positivo). Se quiser permitir negativo,
-        # mude para campo separado de "saldo de ajuste".
-        return self.quantidade
+    def delete(self, *args, **kwargs):
+        raise ValidationError(_("Movimentação não pode ser excluída."))
+
 
 class LogAcessoDadosSensiveis(models.Model):
     usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
     ficha = models.ForeignKey(FichaEPI, on_delete=models.SET_NULL, null=True)
+    filial = models.ForeignKey(Filial, on_delete=models.PROTECT, null=True)
     acao = models.CharField(max_length=100)
     criado_em = models.DateTimeField(auto_now_add=True)
     ip_origem = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        default_permissions = ("add", "view")
+        indexes = [models.Index(fields=["ficha", "-criado_em"]),
+                   models.Index(fields=["usuario", "-criado_em"])]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("Log de acesso é imutável.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Exclusão apenas pela rotina de retenção.")
+
 
 
         

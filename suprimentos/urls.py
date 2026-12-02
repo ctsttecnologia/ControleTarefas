@@ -1,6 +1,8 @@
 
 # suprimentos/urls.py
 from django.urls import path
+
+from suprimentos import views_recebimento as recebimento
 from . import views
 
 app_name = "suprimentos"
@@ -76,5 +78,7 @@ urlpatterns = [
     path("verbas/<int:pk>/", views.VerbaContratoDetailView.as_view(), name="verba_detail"),
     path("verbas/<int:pk>/editar/", views.VerbaContratoUpdateView.as_view(), name="verba_update"),
     path("verbas/<int:pk>/excluir/", views.VerbaContratoDeleteView.as_view(), name="verba_delete"),
-    
+
+    path("pedidos-compra/<int:pk>/receber/", recebimento.receber_pc_view, name="pc_receber"),
+
 ]

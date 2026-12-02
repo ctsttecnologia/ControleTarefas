@@ -12,12 +12,13 @@ Inclui:
 """
 
 import os
-
+import logging
 import uuid
+from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 from venv import logger
-from django.db.models import Sum, F
+from django.db.models import Case, DecimalField, F, Q, Sum, Value, When
 from django.conf import settings
 from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models, transaction
@@ -32,7 +33,10 @@ from logradouro.models import Logradouro
 from usuario.models import Filial
 from suprimentos.utils import _registrar_historico
 from django.db.models import Max
+from django.core.exceptions import ValidationError
 
+
+logger = logging.getLogger(__name__)
 
 # ═════════════════════════════════════════════════════════════════════════════
 # MODELOS ABSTRATOS 
@@ -172,6 +176,9 @@ class TipoNotaFiscal(models.TextChoices):
     SERVICO = "SERVICO", "Serviço"
     MATERIAL_SERVICO = "MATERIAL_SERVICO", "Material/Serviço"
 
+class ControleEstoque(models.TextChoices):
+    QUANTIDADE = "QUANTIDADE", "Por quantidade (saldo)"
+    PATRIMONIO = "PATRIMONIO", "Patrimoniado (unidade rastreada)"
 
 # ═════════════════════════════════════════════════════════════════════════════
 # PARCEIRO
@@ -306,6 +313,24 @@ class Material(models.Model):
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
 
+    controle = models.CharField(
+        _("Tipo de Controle"), max_length=12,
+        choices=ControleEstoque.choices, default=ControleEstoque.QUANTIDADE,
+    )
+    # DEPRECATED: substituído por Ferramenta.material (remover após migração)
+    ferramenta_ref = models.ForeignKey(
+        "ferramentas.Ferramenta", on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="materiais_vinculados",
+        verbose_name=_("Ferramenta vinculada (obsoleto)"),
+    )
+
+    def clean(self):
+        super().clean()
+        if (self.controle == ControleEstoque.PATRIMONIO
+                and self.classificacao != CategoriaMaterial.FERRAMENTA):
+            raise ValidationError({"controle": _("Somente ferramentas podem ser patrimoniadas.")})
+
+
     class Meta:
         verbose_name = _("Material")
         verbose_name_plural = _("Materiais")
@@ -374,6 +399,12 @@ class Material(models.Model):
             return calc
         except Exception:
             return {"sem_grupo": True}
+
+    @property
+    def tem_vinculo_estoque(self):
+        if self.classificacao == CategoriaMaterial.EPI:
+            return self.equipamento_epi_id is not None
+        return True  # Consumo e Ferramenta usam o ledger/Ferramenta.material
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -664,39 +695,10 @@ class Pedido(TimestampedModel):
 
     def save(self, *args, **kwargs):
         if not self.numero:
-            self.numero = self._gerar_numero()
-        super().save(*args, **kwargs)
-
-    def _gerar_numero(self):
-        import re
-        from django.db import transaction
-        
-        hoje = timezone.now()
-        prefix = f"PED-{hoje.strftime('%Y%m')}-"
-        
-        for tentativa in range(5):
             with transaction.atomic():
-                ultimo = (
-                    Pedido._base_manager
-                    .select_for_update()
-                    .filter(numero__startswith=prefix)
-                    .order_by("-numero")
-                    .first()
-                )
-                
-                if ultimo:
-                    match = re.search(r'-(\d+)$', ultimo.numero)
-                    seq = int(match.group(1)) + 1 if match else 1
-                else:
-                    seq = 1
-                
-                numero_candidato = f"{prefix}{seq:04d}"
-                
-                if not Pedido._base_manager.filter(numero=numero_candidato).exists():
-                    return numero_candidato
-        
-        return f"{prefix}{int(hoje.timestamp()) % 10000:04d}"
-
+                self.numero = gerar_numero(f"PED-{timezone.localdate():%Y%m}")
+                return super().save(*args, **kwargs)
+        super().save(*args, **kwargs)
 
     @property
     def valor_total(self):
@@ -1361,47 +1363,35 @@ class SolicitacaoCompra(TimestampedModel):
         )
 
     def save(self, *args, **kwargs):
-        if not self.pk and not self.numero:
+        if not self.numero:
             with transaction.atomic():
-                # Lock nas linhas do ano/filial para impedir números duplicados
-                # em requisições concorrentes
-                ano = timezone.now().year
-                qs = SolicitacaoCompra.objects.select_for_update().filter(
-                    numero__startswith=f"SOL-{ano}-"
-                )
-                if getattr(self, "filial_id", None):
-                    qs = qs.filter(filial_id=self.filial_id)
-
-                ultimo = qs.aggregate(max_num=Max("numero"))["max_num"]
-                if ultimo:
-                    seq = int(ultimo.split("-")[-1]) + 1
-                else:
-                    seq = 1
-
-                self.numero = f"SOL-{ano}-{seq:05d}"
-                super().save(*args, **kwargs)
-                return
-
+                self.numero = gerar_numero(f"SOL-{timezone.localdate():%Y}", 5)
+                return super().save(*args, **kwargs)
         super().save(*args, **kwargs)
 
-    def _gerar_numero(self):
-        import re
-        hoje = timezone.now()
-        prefix = f"SOL-{hoje.strftime('%Y%m')}-"
-        for _ in range(5):
-            with transaction.atomic():
-                ultimo = (
-                    SolicitacaoCompra._base_manager
-                    .select_for_update()
-                    .filter(numero__startswith=prefix)
-                    .order_by("-numero")
-                    .first()
-                )
-                seq = int(ultimo.numero.split("-")[-1]) + 1 if ultimo else 1
-                candidato = f"{prefix}{seq:04d}"
-                if not SolicitacaoCompra._base_manager.filter(numero=candidato).exists():
-                    return candidato
-        return f"{prefix}{int(hoje.timestamp()) % 10000:04d}"
+
+    def totais_por_classificacao(self):
+        totais = defaultdict(lambda: Decimal("0.00"))
+        for it in self.itens.select_related("material", "cotacao_escolhida"):
+            cot = it.cotacao_escolhida or it.menor_cotacao
+            totais[it.material.classificacao] += cot.valor_total if cot else it.valor_total_estimado
+        return totais
+
+    def verificar_verba(self):
+        """Valida EPI, Consumo e Ferramenta separadamente."""
+        ref = self.data_necessaria or timezone.localdate()
+        verba = self.contrato.verba_do_mes(ref.year, ref.month)
+        saldos = {
+            CategoriaMaterial.EPI: verba.saldo_epi,
+            CategoriaMaterial.CONSUMO: verba.saldo_consumo,
+            CategoriaMaterial.FERRAMENTA: verba.saldo_ferramenta,
+        }
+        erros = [
+            f"⚠️ {CategoriaMaterial(cat).label}: R$ {valor:.2f} excede saldo R$ {saldos[cat]:.2f}"
+            for cat, valor in self.totais_por_classificacao().items()
+            if cat in saldos and valor > saldos[cat]
+        ]
+        return (not erros), (" | ".join(erros) or "Dentro da verba.")
 
 
     # ── Verificação de Verba ─────────────────────────────────────────────────
@@ -1677,7 +1667,8 @@ class HistoricoSolicitacao(BaseHistorico):
         related_name="historico", verbose_name=_("Solicitação"),
     )
     usuario = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True,
         related_name="historicos_solicitacao", verbose_name=_("Usuário"),
     )
     versao = models.PositiveIntegerField(_("Versão"))
@@ -1723,44 +1714,37 @@ class HistoricoSolicitacao(BaseHistorico):
 # ═════════════════════════════════════════════════════════════════════════════
 
 class EstoqueConsumo(models.Model):
-    """Movimentação de estoque para materiais de consumo."""
+    """Ledger imutável de consumo."""
 
     class TipoMovimento(models.TextChoices):
         ENTRADA = "ENTRADA", "Entrada"
         SAIDA = "SAIDA", "Saída"
-        AJUSTE = "AJUSTE", "Ajuste"
+        AJUSTE_ENTRADA = "AJUSTE_ENTRADA", "Ajuste (+)"
+        AJUSTE_SAIDA = "AJUSTE_SAIDA", "Ajuste (−)"
 
-    material = models.ForeignKey(
-        Material, on_delete=models.PROTECT,
-        related_name="movimentacoes_consumo",
-        verbose_name=_("Material"),
+    POSITIVOS = (TipoMovimento.ENTRADA, TipoMovimento.AJUSTE_ENTRADA)
+
+    material = models.ForeignKey(Material, on_delete=models.PROTECT,
+                                 related_name="movimentacoes_consumo")
+    contrato = models.ForeignKey(Contrato, on_delete=models.PROTECT,
+                                 related_name="estoque_consumo")
+    tipo = models.CharField(_("Tipo"), max_length=15, choices=TipoMovimento.choices)
+    quantidade = models.DecimalField(_("Quantidade"), max_digits=12, decimal_places=3,
+                                     validators=[MinValueValidator(Decimal("0.001"))])
+    custo_unitario = models.DecimalField(_("Custo Unitário"), max_digits=12,
+                                         decimal_places=4, default=Decimal("0"))
+    pedido = models.ForeignKey(Pedido, on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name="movimentacoes_estoque")
+    item_pedido_compra = models.ForeignKey(
+        "ItemPedidoCompra", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="movimentos_consumo",
     )
-    contrato = models.ForeignKey(
-        Contrato, on_delete=models.PROTECT,
-        related_name="estoque_consumo",
-        verbose_name=_("Contrato"),
-    )
-    tipo = models.CharField(
-        _("Tipo"), max_length=10, choices=TipoMovimento.choices,
-    )
-    quantidade = models.IntegerField(_("Quantidade"))
-    pedido = models.ForeignKey(
-        Pedido, on_delete=models.SET_NULL,
-        null=True, blank=True,
-        related_name="movimentacoes_estoque",
-        verbose_name=_("Pedido Origem"),
-    )
-    responsavel = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
-        verbose_name=_("Responsável"),
-    )
-    justificativa = models.CharField(
-        _("Justificativa"), max_length=255, blank=True, default="",
-    )
-    filial = models.ForeignKey(
-        Filial, on_delete=models.PROTECT, verbose_name=_("Filial"),
-    )
-    criado_em = models.DateTimeField(auto_now_add=True)
+    chave_idempotencia = models.CharField(max_length=80, unique=True, null=True,
+                                          blank=True, editable=False)
+    responsavel = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    justificativa = models.CharField(_("Justificativa"), max_length=255, blank=True, default="")
+    filial = models.ForeignKey(Filial, on_delete=models.PROTECT)
+    criado_em = models.DateTimeField(auto_now_add=True, db_index=True)
 
     objects = FilialManager()
 
@@ -1768,49 +1752,45 @@ class EstoqueConsumo(models.Model):
         verbose_name = _("Movimentação de Estoque (Consumo)")
         verbose_name_plural = _("Movimentações de Estoque (Consumo)")
         ordering = ["-criado_em"]
+        indexes = [models.Index(fields=["material", "contrato", "filial"])]
 
     def __str__(self):
-        return (
-            f"{self.get_tipo_display()} - "
-            f"{self.material.descricao} ({self.quantidade})"
-        )
+        return f"{self.get_tipo_display()} - {self.material.descricao} ({self.quantidade})"
+
+    def clean(self):
+        if self.tipo in (self.TipoMovimento.AJUSTE_ENTRADA, self.TipoMovimento.AJUSTE_SAIDA) \
+                and not self.justificativa:
+            raise ValidationError({"justificativa": _("Ajuste exige justificativa.")})
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError(_("Movimentação é imutável. Registre um ajuste."))
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(_("Movimentação não pode ser excluída."))
+
+    @classmethod
+    def _expr_saldo(cls):
+        return Sum(Case(
+            When(tipo__in=cls.POSITIVOS, then=F("quantidade")),
+            default=-F("quantidade"),
+            output_field=DecimalField(max_digits=14, decimal_places=3),
+        ), default=Value(Decimal("0")))
 
     @classmethod
     def saldo_material(cls, material_id, contrato_id, filial_id):
-        from django.db.models import Q, Sum
-
-        resultado = cls.objects.filter(
-            material_id=material_id,
-            contrato_id=contrato_id,
-            filial_id=filial_id,
-        ).aggregate(
-            entradas=Sum("quantidade", filter=Q(tipo="ENTRADA"), default=0),
-            saidas=Sum("quantidade", filter=Q(tipo="SAIDA"), default=0),
-        )
-        return resultado["entradas"] - resultado["saidas"]
+        return cls.objects.filter(
+            material_id=material_id, contrato_id=contrato_id, filial_id=filial_id,
+        ).aggregate(s=cls._expr_saldo())["s"]
 
     @classmethod
     def saldo_por_contrato(cls, contrato_id, filial_id):
-        from django.db.models import Q, Sum
-
-        return (
-            cls.objects.filter(
-                contrato_id=contrato_id,
-                filial_id=filial_id,
-            )
-            .values(
-                "material__id", "material__descricao", "material__unidade",
-            )
-            .annotate(
-                entradas=Sum(
-                    "quantidade", filter=Q(tipo="ENTRADA"), default=0,
-                ),
-                saidas=Sum(
-                    "quantidade", filter=Q(tipo="SAIDA"), default=0,
-                ),
-            )
-            .order_by("material__descricao")
-        )
+        return (cls.objects.filter(contrato_id=contrato_id, filial_id=filial_id)
+                .values("material__id", "material__descricao", "material__unidade")
+                .annotate(saldo=cls._expr_saldo())
+                .order_by("material__descricao"))
 
 # ═════════════════════════════════════════════════════════════════════════════
 # 8. ITEM DA SOLICITAÇÃO DE COMPRA (NOVO — Fase 1)
@@ -2173,28 +2153,18 @@ class PedidoCompra(TimestampedModel):
         return reverse("suprimentos:pc_detalhe", kwargs={"pk": self.pk})
 
     def save(self, *args, **kwargs):
-        # Geração de número interno automático
         if not self.numero:
-            hoje = timezone.now()
-            prefix = f"PC-{hoje.strftime('%Y%m')}"
-            ultimo = (
-                PedidoCompra.objects.filter(numero__startswith=prefix)
-                .order_by("-numero")
-                .first()
-            )
-            seq = int(ultimo.numero.split("-")[-1]) + 1 if ultimo else 1
-            self.numero = f"{prefix}-{seq:04d}"
+            with transaction.atomic():
+                self.numero = gerar_numero(f"PC-{timezone.localdate():%Y%m}")
+                return super().save(*args, **kwargs)
         super().save(*args, **kwargs)
 
     def recalcular_total(self):
-        """Recalcula valor_total a partir dos itens. Salva no banco."""
-        from django.db.models import Sum
-        total = (
-            self.itens.aggregate(t=Sum("valor_total"))["t"]
-            or Decimal("0.00")
+        total = self.itens.aggregate(t=Sum("valor_total"))["t"] or Decimal("0.00")
+        PedidoCompra.objects.filter(pk=self.pk).update(
+            valor_total=total, atualizado_em=timezone.now()
         )
         self.valor_total = total
-        self.save(update_fields=["valor_total", "atualizado_em"])
         return total
     
     def atualizar_status_entrega(self):
@@ -2318,19 +2288,17 @@ class ItemPedidoCompra(TimestampedModel):
     def __str__(self):
         return f"{self.quantidade}x {self.material.descricao}"
 
-    def save(self, *args, **kwargs):
-        # Calcula valor_total automaticamente
-        self.valor_total = (self.quantidade * self.valor_unitario).quantize(
-            Decimal("0.01")
-        )
+    def save(self, *args, recalcular_total=True, **kwargs):
+        self.valor_total = (self.quantidade * self.valor_unitario).quantize(Decimal("0.01"))
         super().save(*args, **kwargs)
-        # Recalcula total do PC pai
-        self.pedido_compra.recalcular_total()
+        if recalcular_total:
+            self.pedido_compra.recalcular_total()
 
-    def delete(self, *args, **kwargs):
+    def delete(self, *args, recalcular_total=True, **kwargs):
         pc = self.pedido_compra
         super().delete(*args, **kwargs)
-        pc.recalcular_total()
+        if recalcular_total:
+            pc.recalcular_total()
 
     @property
     def saldo_receber(self) -> Decimal:
@@ -2361,3 +2329,23 @@ class ItemPedidoCompra(TimestampedModel):
 
     
     
+class SequenciaDocumento(models.Model):
+    """Contador por prefixo. Lock de linha garante unicidade sob concorrência."""
+    chave = models.CharField(max_length=40, unique=True)
+    ultimo = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = _("Sequência de Documento")
+
+    @classmethod
+    def proximo(cls, chave: str) -> int:
+        with transaction.atomic():
+            seq, _ = cls.objects.select_for_update().get_or_create(chave=chave)
+            seq.ultimo = F("ultimo") + 1
+            seq.save(update_fields=["ultimo"])
+            seq.refresh_from_db(fields=["ultimo"])
+            return seq.ultimo
+
+
+def gerar_numero(prefixo: str, digitos: int = 4) -> str:
+    return f"{prefixo}-{SequenciaDocumento.proximo(prefixo):0{digitos}d}"

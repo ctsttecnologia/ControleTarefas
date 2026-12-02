@@ -59,8 +59,23 @@ from django.views.decorators.http import require_POST
 from django.utils.decorators import method_decorator
 from suprimentos.utils import validar_cnpj
 from django.core.exceptions import ValidationError
+import uuid
+from datetime import date
+from importlib import import_module
+
+from django.http import HttpResponseBadRequest
+from django.views.decorators.http import require_http_methods
+from suprimentos.models import PedidoCompra
 
 
+def _carregar_servico_recebimento():
+    """Importa o serviço sob demanda para não falhar ao carregar as views."""
+    try:
+        return import_module(f"{__package__}.services.recebimento")
+    except ModuleNotFoundError as exc:
+        if exc.name != f"{__package__}.services.recebimento":
+            raise
+        return None
 
 
 logger = logging.getLogger(__name__)
@@ -2735,3 +2750,5 @@ class VerbaContratoDeleteView(LoginRequiredMixin, PermissionRequiredMixin, Delet
     def form_valid(self, form):
         messages.success(self.request, "Verba excluída com sucesso!")
         return super().form_valid(form)
+    
+

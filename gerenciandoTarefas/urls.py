@@ -61,17 +61,17 @@ urlpatterns = [
     path('chat/', include('chat.urls')),
     path('documentos/', include('documentos.urls', namespace='documentos')),
     path('pgr_gestao/', include('pgr_gestao.urls', namespace='pgr_gestao')),
-    # Isso permite usar o namespace "dashboard..."
-    path('dashboard/', include('dashboard.urls')),
+    path('dashboard/', include('dashboard.urls')), # Isso permite usar o namespace "dashboard..."
     path('notifications/', include('notifications.urls', namespace='notifications')),  # Para manter compatibilidade com URLs antigas
     path("ltcat/", include("ltcat.urls")),
     path('relatorio-fotografico/', include('relatorio_fotografico.urls')),
-
+    path('estoque/', include('estoque.urls', namespace='estoque')),
+    
     path('api/relatorio-fotografico/', include('relatorio_fotografico.api_urls')),
     path('api/auth/', include('rest_framework.urls')),  # login sessão (opcional)
     path('api/token/', TokenObtainPairView.as_view()),   # se usar JWT (simplejwt)
     path('api/token/refresh/', TokenRefreshView.as_view()),
-
+    
 
 ]
 

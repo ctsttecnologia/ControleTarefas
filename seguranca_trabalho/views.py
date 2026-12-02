@@ -8,7 +8,7 @@ from django.apps import apps
 from django.contrib.staticfiles import finders
 from django.core.exceptions import PermissionDenied, ValidationError
 from weasyprint.urls import URLFetcherResponse
-
+from estoque.models import MovimentoEstoque
 import io
 import logging
 from datetime import timedelta
@@ -122,15 +122,12 @@ def custom_url_fetcher(url):
 custom_url_fetcher._fail_on_errors = False
 
 def _estoque_equipamento(equipamento, filial):
-    """Calcula estoque atual de um equipamento na filial."""
-    mov = MovimentacaoEstoque.objects.filter(equipamento=equipamento, filial=filial)
-    entradas = mov.filter(tipo='ENTRADA').aggregate(
-        total=Coalesce(Sum('quantidade'), Value(0, output_field=IntegerField()))
-    )['total']
-    saidas = mov.filter(tipo='SAIDA').aggregate(
-        total=Coalesce(Sum('quantidade'), Value(0, output_field=IntegerField()))
-    )['total']
-    return entradas - saidas
+    """Saldo do EPI na filial — fonte: estoque.SaldoEstoque."""
+    from estoque.models import SaldoEstoque
+    total = (SaldoEstoque.objects
+             .filter(material__equipamento_epi=equipamento, local__filial=filial)
+             .aggregate(t=Sum("quantidade"))["t"])
+    return int(total or 0)
 
 
 def _processar_assinatura_base64(sig_value):
@@ -379,11 +376,7 @@ class EquipamentoListView(SSTBaseMixin, ListView):
 
         qs = qs.annotate(
             total_saidas=Sum(
-                Case(
-                    When(movimentacoes_estoque__tipo='SAIDA', then='movimentacoes_estoque__quantidade'),
-                    default=Value(0),
-                    output_field=IntegerField(),
-                )
+              
             )
         )
         return qs.order_by('nome')
@@ -644,13 +637,12 @@ class FichaEPIDetailView(SSTBaseMixin, TecnicoScopeMixin, FormMixin, DetailView)
                     tipo='SAIDA',
                     quantidade=nova_entrega.quantidade,
                     responsavel=self.request.user,
-                    justificativa=(
-                        f"Entrega EPI - Ficha #{self.object.pk} "
-                        f"({self.object.funcionario.nome_completo})"
-                    ),
+                    justificativa=f"Entrega EPI - Ficha #{self.object.pk}",
                     filial=nova_entrega.filial,
                     entrega_associada=nova_entrega,
+                    chave=f"EPI-{nova_entrega.pk}",
                 )
+
         except ValidationError as e:
             messages.error(self.request, str(e.message if hasattr(e, 'message') else e))
             return redirect(self.get_success_url())
@@ -755,14 +747,16 @@ class RegistrarDevolucaoView(SSTBaseMixin, LoginRequiredMixin, SingleObjectMixin
             entrega.save(update_fields=['data_devolucao', 'recebedor_devolucao'])
 
             # O signal cuidará de incrementar Equipamento.estoque_atual
-            MovimentacaoEstoque.objects.create(
+            registrar_movimentacao_estoque(
                 equipamento=entrega.equipamento,
-                tipo=MovimentacaoEstoque.Tipo.ENTRADA,
+                tipo='ENTRADA',
                 quantidade=entrega.quantidade,
-                justificativa=f"Devolução - Entrega #{entrega.pk}",
                 responsavel=request.user,
+                justificativa=f"Devolução - Entrega #{entrega.pk}",
                 filial=entrega.filial,
                 entrega_associada=entrega,
+                chave=f"DEV-{entrega.pk}",
+                tipo_v2=MovimentoEstoque.Tipo.DEVOLUCAO,
             )
 
         messages.success(request, "Devolução registrada com sucesso.")

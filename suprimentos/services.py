@@ -10,29 +10,27 @@ from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from dataclasses import dataclass, field
 from typing import Optional
-
 import openpyxl
 from openpyxl.styles import Font, Alignment, Border, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
-
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
-
 from seguranca_trabalho.models import Equipamento
 from ferramentas.models import Ferramenta as FerramentaModel
 from suprimentos.models import (
     Material, CategoriaMaterial, TipoMaterial, UnidadeMedida,
 )
 from tributacao.models import CFOP, NCM, GrupoTributario
-
+from suprimentos.models import PedidoCompra
 
 logger = logging.getLogger(__name__)
 
 
-# ═════════════════════════════════════════════════════════════════════
-# CONFIGURAÇÕES DE IMPORTAÇÃO
-# ═════════════════════════════════════════════════════════════════════
+
+PC = PedidoCompra.StatusPC
+STATUS_RECEBIVEIS = {PC.EMITIDO, PC.ENVIADO_FORNECEDOR, PC.ENTREGA_PARCIAL}
+
 
 COLUNAS = [
     'descricao', 'classificacao', 'tipo', 'marca',
@@ -547,3 +545,4 @@ def gerar_solicitacoes_do_pedido(pedido):
     """
     from .signals import _gerar_solicitacoes_do_pedido as _impl
     return _impl(pedido)
+

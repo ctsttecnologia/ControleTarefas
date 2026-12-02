@@ -207,7 +207,11 @@ INSTALLED_APPS = [
     'pgr_gestao.apps.PgrGestaoConfig',
     'ltcat',
     'relatorio_fotografico',
+    'estoque',
 ]
+
+ESTOQUE_V2 = True  # saldo controlado exclusivamente por estoque.services
+
 
 # =============================================================================
 # MIDDLEWARE - ADAPTATIVO POR AMBIENTE

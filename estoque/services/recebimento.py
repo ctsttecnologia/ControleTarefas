@@ -63,13 +63,19 @@ def receber_pc(*, pc_id, linhas, usuario, ref, nota_fiscal="", data_nf=None):
         item = itens.get(int(linha["item_id"]))
         if not item:
             raise ValidationError(f"Item {linha['item_id']} não pertence ao PC.")
+        mat = item.material
         qtd = Decimal(str(linha["quantidade"] or 0))
         if qtd <= 0:
             continue
         if qtd > item.saldo:
-            raise ValidationError(f"{item.material}: recebendo {qtd}, saldo a receber {item.saldo}.")
+            raise ValidationError(f"{mat}: recebendo {qtd}, saldo a receber {item.saldo}.")
+        if mat.classificacao == "EPI":
+            if mat.equipamento_epi_id is None:
+                raise ValidationError(f"{mat} não está vinculado a um Equipamento de SST.")
+            if not linha.get("validade"):
+                raise ValidationError(f"{mat}: validade obrigatória para EPI.")
 
-        mat = item.material
+
         if mat.equipamento_epi_id is None and mat.classificacao == "EPI":
             raise ValidationError(f"{mat} não está vinculado a um Equipamento de SST.")
 
