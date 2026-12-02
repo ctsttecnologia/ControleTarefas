@@ -19,7 +19,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.db.models import Q, Count, Sum, Value, IntegerField, ProtectedError, Case, When
+from django.db.models import Q, Count, Sum, ProtectedError
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -375,11 +375,16 @@ class EquipamentoListView(SSTBaseMixin, ListView):
             qs = qs.filter(filial=filial)
 
         qs = qs.annotate(
-            total_saidas=Sum(
-              
+            total_saidas=Coalesce(
+                Sum(
+                    "movimentacoes_estoque__quantidade",
+                    filter=Q(movimentacoes_estoque__tipo="SAIDA"),
+                ),
+                0,
             )
         )
         return qs.order_by('nome')
+
 
 class EquipamentoDetailView(SSTBaseMixin, DetailView):
     model = Equipamento
