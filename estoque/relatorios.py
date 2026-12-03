@@ -117,7 +117,7 @@ RELATORIOS = {
         ], "estoque.view_saldoestoque", totais=[8]),
 
     "kardex": Relatorio(
-        "Kardex — Ficha de Movimentação", FiltroKardex, qs_kardex, [
+        "Ficha de Movimentação", FiltroKardex, qs_kardex, [
             ("Data", lambda m: m.criado_em),
             ("Tipo", lambda m: m.get_tipo_display()),
             ("Local", lambda m: m.local.nome),

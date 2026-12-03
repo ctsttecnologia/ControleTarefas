@@ -1,9 +1,16 @@
-from django.urls import path
-from . import views as v
+from django.urls import path, reverse_lazy
+from django.views.generic import RedirectView
+from . import views
 
 app_name = "estoque"
 
 urlpatterns = [
-    path("relatorios/<slug:slug>/", v.relatorio, name="relatorio"),
-    path("relatorios/<slug:slug>/<str:formato>/", v.exportar, name="exportar"),
+    path(
+        "relatorios/",
+        RedirectView.as_view(url=reverse_lazy("estoque:relatorio", kwargs={"slug": "saldo"})),
+        name="relatorios",
+    ),
+    path("relatorios/<slug:slug>/", views.relatorio, name="relatorio"),
+    # mantenha a rota de exportar como já estava, ex.:
+    path("relatorios/<slug:slug>/exportar/<str:formato>/", views.exportar, name="exportar"),
 ]

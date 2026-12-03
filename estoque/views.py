@@ -14,17 +14,18 @@ from core.utils import excel_safe
 audit = logging.getLogger("auditoria")
 LIMITE_EXPORT = 20_000
 
-from core.utils import excel_safe
-
 
 
 def _carregar(request, slug):
-    rel = RELATORIOS.get(slug) or (_ for _ in ()).throw(Http404())
+    rel = RELATORIOS.get(slug)
+    if rel is None:
+        raise Http404
     if not request.user.has_perm(rel.permissao):
         raise PermissionDenied
     form = rel.form(request.GET or None)
     dados = form.cleaned_data if form.is_valid() else {}
     return rel, form, rel.queryset(dados)
+
 
 def _linhas(rel, objs):
     return [[fn(o) for _, fn in rel.colunas] for o in objs]
@@ -43,7 +44,11 @@ def relatorio(request, slug):
     params = request.GET.copy(); params.pop("page", None)
     return render(request, "estoque/relatorio.html", {
         "rel": rel, "slug": slug, "form": form, "page": page,
-        "linhas": _linhas(rel, page), "params": params.urlencode()})
+        "linhas": _linhas(rel, page), "params": params.urlencode(),
+        "abas": [(s, r.titulo) for s, r in RELATORIOS.items()
+                if request.user.has_perm(r.permissao)],
+    })
+
 
 
 @login_required
@@ -96,4 +101,5 @@ def exportar(request, slug, formato):
 
     resp["Content-Disposition"] = f'attachment; filename="{nome}"'
     return resp
+
 

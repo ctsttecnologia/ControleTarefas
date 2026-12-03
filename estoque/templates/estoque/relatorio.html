@@ -3,11 +3,12 @@
 {% load l10n %}
 {% block content %}
 <ul class="nav nav-tabs mb-3">
-  {% for s, t in "saldo:Posição,kardex:Kardex,epi:Ficha EPI,ferramentas:Ferramentas".split|default:"" %}{% endfor %}
-  <li class="nav-item"><a class="nav-link {% if slug == 'saldo' %}active{% endif %}" href="{% url 'estoque:relatorio' 'saldo' %}">Posição</a></li>
-  <li class="nav-item"><a class="nav-link {% if slug == 'kardex' %}active{% endif %}" href="{% url 'estoque:relatorio' 'kardex' %}">Kardex</a></li>
-  <li class="nav-item"><a class="nav-link {% if slug == 'epi' %}active{% endif %}" href="{% url 'estoque:relatorio' 'epi' %}">Ficha EPI</a></li>
-  <li class="nav-item"><a class="nav-link {% if slug == 'ferramentas' %}active{% endif %}" href="{% url 'estoque:relatorio' 'ferramentas' %}">Ferramentas</a></li>
+  {% for s, t in abas %}
+    <li class="nav-item">
+      <a class="nav-link {% if slug == s %}active{% endif %}"
+        href="{% url 'estoque:relatorio' s %}">{{ t }}</a>
+    </li>
+  {% endfor %}
 </ul>
 
 <h4>{{ rel.titulo }}</h4>
