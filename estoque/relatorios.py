@@ -3,9 +3,11 @@ from dataclasses import dataclass, field
 from typing import Callable
 from django import forms
 from django.db.models import F
+from django.forms.widgets import CheckboxInput
 from estoque.models import LocalEstoque, MovimentoEstoque, SaldoEstoque
 from ferramentas.models import Ferramenta
 from suprimentos.models import CategoriaMaterial, Material
+from django.forms import CheckboxInput, Select
 
 
 # ── Filtros ───────────────────────────────────────────────
@@ -14,7 +16,13 @@ class _Base(forms.Form):
         super().__init__(*a, **kw)
         for f in self.fields.values():
             f.required = False
-            f.widget.attrs.setdefault("class", "form-control form-control-sm")
+            if isinstance(f.widget, CheckboxInput):
+                css = "form-check-input"
+            elif isinstance(f.widget, Select):
+                css = "form-select form-select-sm"
+            else:
+                css = "form-control form-control-sm"
+            f.widget.attrs.setdefault("class", css)
         if "local" in self.fields:
             self.fields["local"].queryset = LocalEstoque.objects.filter(ativo=True)
 
@@ -97,10 +105,20 @@ class Relatorio:
     titulo: str
     form: type
     queryset: Callable
-    colunas: list          # [(titulo, func(obj))]
+    colunas: list
     permissao: str
-    totais: list = field(default_factory=list)  # índices de colunas somáveis
+    totais: list = field(default_factory=list)
     assinatura: bool = False
+    formatos: dict = field(default_factory=dict)   # {idx: "moeda"|"qtd"|"data"|"datahora"}
+    icone: str = "bi-table"
+
+    @property
+    def fmts(self):
+        return [self.formatos.get(i, "") for i in range(len(self.colunas))]
+
+    @property
+    def cabecalho(self):
+        return list(zip([c for c, _ in self.colunas], self.fmts))
 
 RELATORIOS = {
     "saldo": Relatorio(
@@ -114,7 +132,8 @@ RELATORIOS = {
             ("Mínimo", lambda s: s.estoque_minimo),
             ("Custo médio", lambda s: s.custo_medio),
             ("Valor (R$)", lambda s: s.valor_total),
-        ], "estoque.view_saldoestoque", totais=[8]),
+        ], "estoque.view_saldoestoque", totais=[8], icone="bi-box-seam",
+                    formatos={5: "qtd", 6: "qtd", 7: "moeda", 8: "moeda"}),
 
     "kardex": Relatorio(
         "Ficha de Movimentação", FiltroKardex, qs_kardex, [
@@ -128,7 +147,8 @@ RELATORIOS = {
             ("Contrato", lambda m: m.contrato.cm if m.contrato else ""),
             ("Usuário", lambda m: m.usuario.get_username()),
             ("Justificativa", lambda m: m.justificativa),
-        ], "estoque.view_movimentoestoque"),
+        ], "estoque.view_movimentoestoque", icone="bi-arrow-left-right",
+                formatos={0: "datahora", 4: "qtd", 5: "moeda", 6: "qtd"}),
 
     "epi": Relatorio(
         "Ficha de Controle de EPI (NR-6)", FiltroEPI, qs_epi, [
@@ -138,7 +158,8 @@ RELATORIOS = {
             ("Movimento", lambda m: m.get_tipo_display()),
             ("Qtd", lambda m: m.quantidade),
             ("Lote", lambda m: m.lote),
-        ], "estoque.view_movimentoestoque", assinatura=True),
+        ], "estoque.view_movimentoestoque", assinatura=True, icone="bi-shield-check",
+                formatos={0: "data", 4: "qtd"}),
 
     "ferramentas": Relatorio(
         "Inventário de Ferramentas", FiltroFerramenta, qs_ferramentas, [
@@ -150,6 +171,7 @@ RELATORIOS = {
             ("Localização", lambda f: f.localizacao_padrao),
             ("Aquisição", lambda f: f.data_aquisicao),
             ("Valor (R$)", lambda f: f.valor_aquisicao),
-        ], "ferramentas.view_ferramenta", totais=[7]),
+        ], "ferramentas.view_ferramenta", totais=[7], icone="bi-tools",
+                    formatos={6: "data", 7: "moeda"}),
 }
 

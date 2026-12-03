@@ -1,0 +1,9 @@
+
+.rel-app .rel-tabela { max-height: 65vh; }
+.rel-app .rel-tabela thead th { position: sticky; top: 0; z-index: 2; }
+.rel-app .rel-tabela td { white-space: nowrap; font-size: .85rem; }
+.rel-app .rel-tabela td.text-end { font-variant-numeric: tabular-nums; }
+.rel-app tfoot td {
+  position: sticky; bottom: 0; font-weight: 600;
+  background: var(--surface-muted); border-top: 2px solid var(--bs-primary);
+}

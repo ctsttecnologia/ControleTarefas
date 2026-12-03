@@ -1,49 +1,109 @@
 
 {% extends "base.html" %}
-{% load l10n %}
+{% load static estoque_fmt %}
+{% block title %}{{ rel.titulo }} | Estoque{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/estoque/relatorios.css' %}">{% endblock %}
+
 {% block content %}
-<ul class="nav nav-tabs mb-3">
-  {% for s, t in abas %}
-    <li class="nav-item">
-      <a class="nav-link {% if slug == s %}active{% endif %}"
-        href="{% url 'estoque:relatorio' s %}">{{ t }}</a>
-    </li>
-  {% endfor %}
-</ul>
+<div class="container-fluid px-3 px-md-4 fade-in rel-app">
 
-<h4>{{ rel.titulo }}</h4>
-<form method="get" class="row g-2 align-items-end mb-3">
-  {% for f in form %}
-    <div class="col-md-2"><label class="form-label small">{{ f.label }}</label>{{ f }}</div>
-  {% endfor %}
-  <div class="col-auto"><button class="btn btn-primary btn-sm">Filtrar</button></div>
-</form>
+  {# Cabeçalho #}
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h4 class="mb-0 text-strong"><i class="bi {{ rel.icone }} text-primary me-2"></i>{{ rel.titulo }}</h4>
+      <small class="text-muted">Relatórios de Estoque</small>
+    </div>
+    <div class="dropdown no-print">
+      <button class="btn btn-primary btn-sm dropdown-toggle" data-bs-toggle="dropdown">
+        <i class="bi bi-download me-1"></i>Exportar
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end shadow">
+        <li><a class="dropdown-item" href="{% url 'estoque:exportar' slug 'xlsx' %}?{{ params }}"><i class="bi bi-file-earmark-excel text-success me-2"></i>Excel (.xlsx)</a></li>
+        <li><a class="dropdown-item" href="{% url 'estoque:exportar' slug 'csv' %}?{{ params }}"><i class="bi bi-filetype-csv me-2"></i>CSV</a></li>
+        <li><a class="dropdown-item" href="{% url 'estoque:exportar' slug 'pdf' %}?{{ params }}"><i class="bi bi-file-earmark-pdf text-danger me-2"></i>PDF</a></li>
+        <li><hr class="dropdown-divider"></li>
+        <li><a class="dropdown-item" target="_blank" href="{% url 'estoque:exportar' slug 'pdf' %}?{{ params }}&imprimir=1"><i class="bi bi-printer me-2"></i>Imprimir</a></li>
+      </ul>
+    </div>
+  </div>
 
-<div class="btn-group btn-group-sm mb-2">
-  <a class="btn btn-outline-success" href="{% url 'estoque:exportar' slug 'xlsx' %}?{{ params }}">Excel</a>
-  <a class="btn btn-outline-secondary" href="{% url 'estoque:exportar' slug 'csv' %}?{{ params }}">CSV</a>
-  <a class="btn btn-outline-danger" href="{% url 'estoque:exportar' slug 'pdf' %}?{{ params }}">PDF</a>
-  <a class="btn btn-outline-dark" target="_blank" href="{% url 'estoque:exportar' slug 'pdf' %}?{{ params }}&imprimir=1">🖨 Imprimir</a>
+  {# Abas #}
+  <ul class="nav nav-tabs mb-3">
+    {% for s, t in abas %}
+      <li class="nav-item">
+        <a class="nav-link {% if slug == s %}active{% endif %}" href="{% url 'estoque:relatorio' s %}">{{ t }}</a>
+      </li>
+    {% endfor %}
+  </ul>
+
+  {# Filtros #}
+  <div class="card shadow-sm mb-3 no-print">
+    <div class="card-body py-3">
+      <form method="get" class="row g-2 align-items-end">
+        {% for f in form %}
+          {% if f.widget_type == "checkbox" %}
+            <div class="col-auto"><div class="form-check mb-1">{{ f }}<label class="form-check-label small" for="{{ f.id_for_label }}">{{ f.label }}</label></div></div>
+          {% else %}
+            <div class="col-12 col-sm-6 col-lg-2">
+              <label class="form-label small fw-semibold mb-1" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}
+            </div>
+          {% endif %}
+        {% endfor %}
+        <div class="col-auto d-flex gap-2">
+          <button class="btn btn-primary btn-sm"><i class="bi bi-funnel me-1"></i>Filtrar</button>
+          <a href="{% url 'estoque:relatorio' slug %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-x-lg"></i></a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  {# Resultado #}
+  <div class="card shadow-sm">
+    <div class="card-header d-flex justify-content-between align-items-center surface-muted">
+      <span class="small fw-semibold"><i class="bi bi-list-ul me-1"></i>Resultado</span>
+      <span class="badge bg-light">{{ page.paginator.count|default:0 }} registro(s)</span>
+    </div>
+
+    {% if linhas %}
+    <div class="table-responsive rel-tabela custom-scrollbar">
+      <table class="table table-sm table-hover align-middle mb-0">
+        <thead><tr>{% for c, f in rel.cabecalho %}<th class="{{ f|alinhamento }}">{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for l in linhas %}
+            <tr>{% for v, f in l|com_formatos:rel %}<td class="{{ f|alinhamento }}">{{ v|celula:f }}</td>{% endfor %}</tr>
+          {% endfor %}
+        </tbody>
+        {% if totais %}
+        <tfoot><tr>{% for t, f in totais|com_formatos:rel %}<td class="{{ f|alinhamento }}">{% if forloop.first %}TOTAL{% else %}{{ t|celula:f }}{% endif %}</td>{% endfor %}</tr></tfoot>
+        {% endif %}
+      </table>
+    </div>
+    {% else %}
+      <div class="empty-state">
+        <i class="bi bi-inbox d-block"></i>
+        <h6>Nenhum registro encontrado</h6>
+        <small class="text-muted">
+          {% if slug == "kardex" %}Selecione um material.{% elif slug == "epi" %}Selecione um funcionário.{% else %}Ajuste os filtros.{% endif %}
+        </small>
+      </div>
+    {% endif %}
+
+    {% if page.has_other_pages %}
+    <div class="card-footer d-flex justify-content-center">
+      <ul class="pagination pagination-sm mb-0">
+        {% if page.has_previous %}
+          <li class="page-item"><a class="page-link" href="?{{ params }}&page=1">«</a></li>
+          <li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.previous_page_number }}">‹</a></li>
+        {% endif %}
+        <li class="page-item active"><span class="page-link">{{ page.number }} / {{ page.paginator.num_pages }}</span></li>
+        {% if page.has_next %}
+          <li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.next_page_number }}">›</a></li>
+          <li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.paginator.num_pages }}">»</a></li>
+        {% endif %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
 </div>
-
-<div class="table-responsive">
-<table class="table table-sm table-striped table-hover">
-  <thead class="table-light"><tr>{% for c, _ in rel.colunas %}<th>{{ c }}</th>{% endfor %}</tr></thead>
-  <tbody>
-  {% for l in linhas %}
-    <tr>{% for v in l %}<td>{{ v|localize|default_if_none:"" }}</td>{% endfor %}</tr>
-  {% empty %}
-    <tr><td colspan="{{ rel.colunas|length }}" class="text-muted">Nenhum registro. Ajuste os filtros.</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div>
-
-{% if page.has_other_pages %}
-<nav><ul class="pagination pagination-sm">
-  {% if page.has_previous %}<li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.previous_page_number }}">‹</a></li>{% endif %}
-  <li class="page-item disabled"><span class="page-link">{{ page.number }} / {{ page.paginator.num_pages }}</span></li>
-  {% if page.has_next %}<li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.next_page_number }}">›</a></li>{% endif %}
-</ul></nav>
-{% endif %}
 {% endblock %}
+
