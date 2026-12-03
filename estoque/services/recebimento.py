@@ -1,6 +1,6 @@
 
 from decimal import Decimal, ROUND_HALF_UP
-
+from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F
@@ -13,26 +13,30 @@ STATUS_RECEBIVEIS = {PC.EMITIDO, PC.ENVIADO_FORNECEDOR, PC.ENTREGA_PARCIAL}
 
 
 def _custo_unitario(item):
-    """Custo de aquisição líquido de créditos fiscais (se houver grupo tributário)."""
+    if not item.quantidade:
+        raise ValidationError(f"Item {item.pk} com quantidade zero.")
     calc = item.material.calcular_custo_compra(item.valor_total, item.quantidade)
     custo_real = Decimal(str(calc.get("custo_real") or item.valor_total))
     return (custo_real / item.quantidade).quantize(Decimal("0.0001"), ROUND_HALF_UP)
 
 
-def _criar_patrimonios(item, qtd, pc, usuario):
+def _criar_patrimonios(item, qtd, pc, usuario, local=None, data_recebimento=None):
     from ferramentas.models import Atividade, Ferramenta
-    existentes = item.ferramentas_geradas.count()
+    data_aq = data_recebimento or timezone.localdate()
+    existentes = Ferramenta._base_manager.filter(item_pedido_compra=item).count()
+    localizacao = str(local) if local else "ALMOXARIFADO"
+
     for n in range(existentes + 1, existentes + int(qtd) + 1):
         f = Ferramenta.objects.create(
             nome=item.material.descricao[:100],
             codigo_identificacao=f"{item.material.codigo}-{item.pk}-{n:03d}",
             fabricante_marca=item.material.marca[:50] or None,
             status=Ferramenta.Status.PENDENTE_PATRIMONIO,
-            data_aquisicao=pc.data_entrega_efetiva or pc.data_emissao,
-            localizacao_padrao="Almoxarifado",
             filial=pc.filial, fornecedor=pc.fornecedor, material=item.material,
             item_pedido_compra=item, pedido_compra_origem=pc,
             valor_aquisicao=item.valor_unitario,
+            data_aquisicao=data_aq,
+            localizacao_padrao=localizacao[:Ferramenta._meta.get_field("localizacao_padrao").max_length],
         )
         Atividade.objects.create(
             ferramenta=f, tipo_atividade=Atividade.TipoAtividade.CRIACAO,
@@ -74,13 +78,13 @@ def receber_pc(*, pc_id, linhas, usuario, ref, nota_fiscal="", data_nf=None):
                 raise ValidationError(f"{mat} não está vinculado a um Equipamento de SST.")
             if not linha.get("validade"):
                 raise ValidationError(f"{mat}: validade obrigatória para EPI.")
+        if mat.controle == ControleEstoque.PATRIMONIO and qtd != qtd.to_integral_value():
+            raise ValidationError(f"{mat}: item patrimoniado exige quantidade inteira.")
 
 
-        if mat.equipamento_epi_id is None and mat.classificacao == "EPI":
-            raise ValidationError(f"{mat} não está vinculado a um Equipamento de SST.")
-
+        local_destino = estoque.local_padrao(mat, pc.filial, contrato)
         _, criado = estoque.entrada(
-            material=mat, local=estoque.local_padrao(mat, pc.filial, contrato),
+            material=mat, local=local_destino,
             quantidade=qtd, custo_unitario=_custo_unitario(item), usuario=usuario,
             origem=item, chave=f"PC-{item.pk}-{ref}",
             lote=linha.get("lote", ""), validade=linha.get("validade"),
@@ -93,7 +97,7 @@ def receber_pc(*, pc_id, linhas, usuario, ref, nota_fiscal="", data_nf=None):
             quantidade_recebida=F("quantidade_recebida") + qtd
         )
         if mat.controle == ControleEstoque.PATRIMONIO:
-            _criar_patrimonios(item, qtd, pc, usuario)
+            _criar_patrimonios(item, qtd, pc, usuario, local=local_destino)
 
     if nota_fiscal:
         pc.numero_nota_fiscal, pc.data_nota_fiscal = nota_fiscal, data_nf
