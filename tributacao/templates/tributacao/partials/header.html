@@ -1,0 +1,98 @@
+
+{# templates/tributacao/partials/header.html #}
+{% with url_name=request.resolver_match.url_name|default:"" %}
+<div class="container-fluid">
+
+  {# ─── Marca ─── #}
+  {% if perms.tributacao.view_dashboard or user.is_superuser %}
+    <a class="navbar-brand fw-bold" href="{% url 'tributacao:dashboard' %}">
+      <i class="bi bi-calculator me-1"></i>Tributação
+    </a>
+  {% else %}
+    <span class="navbar-brand fw-bold">
+      <i class="bi bi-calculator me-1"></i>Tributação
+    </span>
+  {% endif %}
+
+  {# ─── Toggler (mobile) ─── #}
+  <button class="navbar-toggler" type="button"
+          data-bs-toggle="collapse" data-bs-target="#tribNavbar"
+          aria-controls="tribNavbar" aria-expanded="false"
+          aria-label="Alternar navegação">
+    <span class="navbar-toggler-icon"></span>
+  </button>
+
+  <div class="collapse navbar-collapse" id="tribNavbar">
+
+    {# ─── Navegação ─── #}
+    <ul class="navbar-nav me-auto mb-2 mb-lg-0 gap-lg-1">
+      {% if perms.tributacao.view_dashboard or user.is_superuser %}
+        <li class="nav-item">
+          <a class="nav-link {% if url_name == 'dashboard' %}active fw-semibold{% endif %}"
+             {% if url_name == 'dashboard' %}aria-current="page"{% endif %}
+             href="{% url 'tributacao:dashboard' %}">
+            <i class="bi bi-speedometer2 me-1"></i>Dashboard
+          </a>
+        </li>
+      {% endif %}
+
+      {% if perms.tributacao.view_grupotributario or user.is_superuser %}
+        <li class="nav-item">
+          <a class="nav-link {% if 'grupo' in url_name %}active fw-semibold{% endif %}"
+             {% if 'grupo' in url_name %}aria-current="page"{% endif %}
+             href="{% url 'tributacao:grupo_list' %}">
+            <i class="bi bi-collection me-1"></i>Grupos Tributários
+          </a>
+        </li>
+      {% endif %}
+
+      {% if perms.tributacao.view_ncm or user.is_superuser %}
+        <li class="nav-item">
+          <a class="nav-link {% if 'ncm' in url_name %}active fw-semibold{% endif %}"
+             {% if 'ncm' in url_name %}aria-current="page"{% endif %}
+             href="{% url 'tributacao:ncm_list' %}">
+            <i class="bi bi-upc-scan me-1"></i>NCM
+          </a>
+        </li>
+      {% endif %}
+
+      {% if perms.tributacao.view_cfop or user.is_superuser %}
+        <li class="nav-item">
+          <a class="nav-link {% if 'cfop' in url_name %}active fw-semibold{% endif %}"
+             {% if 'cfop' in url_name %}aria-current="page"{% endif %}
+             href="{% url 'tributacao:cfop_list' %}">
+            <i class="bi bi-signpost-2 me-1"></i>CFOP
+          </a>
+        </li>
+      {% endif %}
+
+      {% if perms.tributacao.view_cst or user.is_superuser %}
+        <li class="nav-item">
+          <a class="nav-link {% if 'cst' in url_name %}active fw-semibold{% endif %}"
+             {% if 'cst' in url_name %}aria-current="page"{% endif %}
+             href="{% url 'tributacao:cst_list' %}">
+            <i class="bi bi-tags me-1"></i>CST
+          </a>
+        </li>
+      {% endif %}
+    </ul>
+
+    {# ─── Ações ─── #}
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      {% if perms.tributacao.add_grupotributario or user.is_superuser %}
+        <a href="{% url 'tributacao:grupo_create' %}" class="btn btn-success btn-sm">
+          <i class="bi bi-plus-circle me-1"></i>Novo Grupo
+        </a>
+      {% endif %}
+
+      {% if perms.suprimentos.view_dashboard or user.is_superuser %}
+        <a href="{% url 'suprimentos:dashboard' %}" class="btn btn-outline-secondary btn-sm">
+          <i class="bi bi-box-seam me-1"></i>Suprimentos
+        </a>
+      {% endif %}
+    </div>
+
+  </div>
+</div>
+{% endwith %}
+

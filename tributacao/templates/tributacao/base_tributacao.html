@@ -34,6 +34,28 @@
         color: #0d6efd !important;
     }
 
+    .trib-navbar { z-index: 1020; }
+
+    .trib-navbar .nav-link {
+        padding: 0.5rem 0.75rem;
+        border-radius: 0.375rem;
+    }
+
+    .trib-navbar .nav-link.active {
+        background-color: rgba(13, 110, 253, 0.08);
+    }
+
+    .trib-navbar .btn-outline-secondary {
+        --bs-btn-color: #495057;
+    }
+
+    [data-bs-theme="dark"] .trib-navbar .btn-outline-secondary {
+        --bs-btn-color: #e9ecef;
+        --bs-btn-border-color: #495057;
+        --bs-btn-hover-bg: #2d3339;
+        --bs-btn-hover-color: #fff;
+    }
+
     /* ─── NAVBAR NO TEMA ESCURO ─── */
     [data-bs-theme="dark"] .trib-navbar {
         background-color: #1a1d21 !important;
@@ -167,85 +189,11 @@
 
 {% block content %}
 {# ═══════ Barra de navegação secundária do Tributação ═══════ #}
-<nav class="navbar navbar-expand-lg trib-navbar shadow-sm sticky-top" style="z-index: 1020;">
-    <div class="container-fluid">
+<div class="navbar navbar-expand-lg trib-navbar shadow-sm sticky-top" style="z-index: 1020;">
 
-        {% if perms.tributacao.view_dashboard or user.is_superuser %}
-            <a class="navbar-brand fw-bold" href="{% url 'tributacao:dashboard' %}">
-                <i class="bi bi-calculator me-1"></i> Tributação
-            </a>
-        {% endif %}
-
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse"
-                data-bs-target="#navTributacao">
-            <span class="navbar-toggler-icon"></span>
-        </button>
-
-        <div class="collapse navbar-collapse" id="navTributacao">
-            <ul class="navbar-nav me-auto">
-
-                {% if perms.tributacao.view_dashboard or user.is_superuser %}
-                    <li class="nav-item">
-                        <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active fw-semibold{% endif %}"
-                           href="{% url 'tributacao:dashboard' %}">
-                            <i class="bi bi-speedometer2 me-1"></i> Dashboard
-                        </a>
-                    </li>
-                {% endif %}
-
-                {% if perms.tributacao.view_grupotributario or user.is_superuser %}
-                    <li class="nav-item">
-                        <a class="nav-link {% if 'grupo' in request.resolver_match.url_name %}active fw-semibold{% endif %}"
-                           href="{% url 'tributacao:grupo_list' %}">
-                            <i class="bi bi-collection me-1"></i> Grupos Tributários
-                        </a>
-                    </li>
-                {% endif %}
-
-                {% if perms.tributacao.view_ncm or user.is_superuser %}
-                    <li class="nav-item">
-                        <a class="nav-link {% if 'ncm' in request.resolver_match.url_name %}active fw-semibold{% endif %}"
-                           href="{% url 'tributacao:ncm_list' %}">
-                            <i class="bi bi-upc-scan me-1"></i> NCM
-                        </a>
-                    </li>
-                {% endif %}
-
-                {% if perms.tributacao.view_cfop or user.is_superuser %}
-                    <li class="nav-item">
-                        <a class="nav-link {% if 'cfop' in request.resolver_match.url_name %}active fw-semibold{% endif %}"
-                           href="{% url 'tributacao:cfop_list' %}">
-                            <i class="bi bi-signpost-2 me-1"></i> CFOP
-                        </a>
-                    </li>
-                {% endif %}
-
-                {% if perms.tributacao.view_cst or user.is_superuser %}
-                    <li class="nav-item">
-                        <a class="nav-link {% if 'cst' in request.resolver_match.url_name %}active fw-semibold{% endif %}"
-                           href="{% url 'tributacao:cst_list' %}">
-                            <i class="bi bi-tags me-1"></i> CST
-                        </a>
-                    </li>
-                {% endif %}
-
-                {% if perms.suprimentos.view_dashboard or user.is_superuser %}
-                    <li class="nav-item">
-                        <a class="nav-link fw-bold" href="{% url 'suprimentos:dashboard' %}">
-                            <i class="bi bi-box-seam-fill me-1"></i> Suprimentos
-                        </a>
-                    </li>
-                {% endif %}
-            </ul>
-
-            {% if perms.tributacao.add_grupotributario or user.is_superuser %}
-                <a href="{% url 'tributacao:grupo_create' %}" class="btn btn-success btn-sm">
-                    <i class="bi bi-plus-circle me-1"></i> Novo Grupo Tributário
-                </a>
-            {% endif %}
-        </div>
-    </div>
-</nav>
+    {% include "tributacao/partials/header.html" %}    
+    
+</div>
 
 {% block tributacao_content %}{% endblock %}
 

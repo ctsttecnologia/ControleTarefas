@@ -1,4 +1,4 @@
-#  suprimentos/templates/suprimentos/solicitacao_detail
+<!--  suprimentos/templates/suprimentos/solicitacao_detail -->
 {% extends "suprimentos/base_suprimentos.html" %}
 
 {% block sup_content %}
@@ -30,14 +30,14 @@
       </a>
       {% if nav_cotacao %}
         <a href="{% url 'suprimentos:solicitacao_detalhe' solicitacao.pk %}"
-           class="btn btn-outline-light btn-sm">
+           class="btn btn-light btn-sm">
           <i class="bi bi-search"></i> Cotação
         </a>
       {% endif %}
 
       {% if nav_aprovacao %}
         <a href="{% url 'suprimentos:cotacao_aprovar' solicitacao.pk %}"
-           class="btn btn-outline-light btn-sm">
+           class="btn btn-light btn-sm">
           <i class="bi bi-check2-square"></i> Aprovação
         </a>
       {% endif %}

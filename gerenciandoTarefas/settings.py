@@ -504,8 +504,6 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
-FORMS_URLFIELD_ASSUME_HTTPS = True
-
 # =============================================================================
 # Análise de relatórios fotográficos por IA
 
