@@ -120,6 +120,7 @@ class MovimentoEstoque(models.Model):
     usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     justificativa = models.CharField(max_length=255, blank=True, default="")
     criado_em = models.DateTimeField(auto_now_add=True, db_index=True)
+    estoque_minimo = models.DecimalField(**QTD, default=Decimal("0"))
 
     class Meta:
         ordering = ["-criado_em", "-id"]
@@ -141,3 +142,7 @@ class MovimentoEstoque(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError(_("Movimento não pode ser excluído."))
+
+    @property
+    def abaixo_minimo(self):
+        return self.estoque_minimo > 0 and self.quantidade < self.estoque_minimo

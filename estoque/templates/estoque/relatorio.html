@@ -1,0 +1,48 @@
+
+{% extends "base.html" %}
+{% load l10n %}
+{% block content %}
+<ul class="nav nav-tabs mb-3">
+  {% for s, t in "saldo:Posição,kardex:Kardex,epi:Ficha EPI,ferramentas:Ferramentas".split|default:"" %}{% endfor %}
+  <li class="nav-item"><a class="nav-link {% if slug == 'saldo' %}active{% endif %}" href="{% url 'estoque:relatorio' 'saldo' %}">Posição</a></li>
+  <li class="nav-item"><a class="nav-link {% if slug == 'kardex' %}active{% endif %}" href="{% url 'estoque:relatorio' 'kardex' %}">Kardex</a></li>
+  <li class="nav-item"><a class="nav-link {% if slug == 'epi' %}active{% endif %}" href="{% url 'estoque:relatorio' 'epi' %}">Ficha EPI</a></li>
+  <li class="nav-item"><a class="nav-link {% if slug == 'ferramentas' %}active{% endif %}" href="{% url 'estoque:relatorio' 'ferramentas' %}">Ferramentas</a></li>
+</ul>
+
+<h4>{{ rel.titulo }}</h4>
+<form method="get" class="row g-2 align-items-end mb-3">
+  {% for f in form %}
+    <div class="col-md-2"><label class="form-label small">{{ f.label }}</label>{{ f }}</div>
+  {% endfor %}
+  <div class="col-auto"><button class="btn btn-primary btn-sm">Filtrar</button></div>
+</form>
+
+<div class="btn-group btn-group-sm mb-2">
+  <a class="btn btn-outline-success" href="{% url 'estoque:exportar' slug 'xlsx' %}?{{ params }}">Excel</a>
+  <a class="btn btn-outline-secondary" href="{% url 'estoque:exportar' slug 'csv' %}?{{ params }}">CSV</a>
+  <a class="btn btn-outline-danger" href="{% url 'estoque:exportar' slug 'pdf' %}?{{ params }}">PDF</a>
+  <a class="btn btn-outline-dark" target="_blank" href="{% url 'estoque:exportar' slug 'pdf' %}?{{ params }}&imprimir=1">🖨 Imprimir</a>
+</div>
+
+<div class="table-responsive">
+<table class="table table-sm table-striped table-hover">
+  <thead class="table-light"><tr>{% for c, _ in rel.colunas %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for l in linhas %}
+    <tr>{% for v in l %}<td>{{ v|localize|default_if_none:"" }}</td>{% endfor %}</tr>
+  {% empty %}
+    <tr><td colspan="{{ rel.colunas|length }}" class="text-muted">Nenhum registro. Ajuste os filtros.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{% if page.has_other_pages %}
+<nav><ul class="pagination pagination-sm">
+  {% if page.has_previous %}<li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.previous_page_number }}">‹</a></li>{% endif %}
+  <li class="page-item disabled"><span class="page-link">{{ page.number }} / {{ page.paginator.num_pages }}</span></li>
+  {% if page.has_next %}<li class="page-item"><a class="page-link" href="?{{ params }}&page={{ page.next_page_number }}">›</a></li>{% endif %}
+</ul></nav>
+{% endif %}
+{% endblock %}

@@ -89,68 +89,13 @@ class FerramentaQuerySet(FilialQuerySet):
 
 class FerramentaManager(FilialManager.from_queryset(FerramentaQuerySet)):
     """Preserva o filtro de filial do FilialManager."""
-
-# =============================================================================
-# QUERYSETS E MANAGERS CUSTOMIZADOS
-# =============================================================================
-
-class FerramentaQuerySet(FilialQuerySet):
-    """QuerySet customizado com métodos de negócio para Ferramentas."""
-
-    def ativas(self):
-        """Exclui ferramentas descartadas."""
-        return self.exclude(status=Ferramenta.Status.DESCARTADA)
-
-    def disponiveis(self):
-        """Ferramentas prontas para retirada (considera status da mala)."""
-        em_uso_ou_manutencao = (
-            Q(status=Ferramenta.Status.EM_USO) |
-            Q(status=Ferramenta.Status.EM_MANUTENCAO) |
-            Q(status=Ferramenta.Status.DESCARTADA) |
-            Q(mala__status=MalaFerramentas.Status.EM_USO)
-        )
-        return self.exclude(em_uso_ou_manutencao)
-
-    def em_uso(self):
-        """Ferramentas em uso direto ou via mala."""
-        return self.filter(
-            Q(status=Ferramenta.Status.EM_USO) |
-            Q(mala__status=MalaFerramentas.Status.EM_USO)
-        )
-
-    def com_qr_code(self):
-        """Ferramentas que possuem QR Code gerado."""
-        return self.filter(qr_code__isnull=False).exclude(qr_code='')
-
-    def sem_qr_code(self):
-        """Ferramentas que ainda não possuem QR Code."""
-        return self.filter(Q(qr_code__isnull=True) | Q(qr_code=''))
-
-    def ferramentas_disponiveis_para_mala(self, mala_instance_pk=None):
-        """Ferramentas sem mala ou da mala atual (para edição)."""
-        sem_mala = Q(mala__isnull=True)
-        if mala_instance_pk:
-            return self.filter(sem_mala | Q(mala__pk=mala_instance_pk)).distinct()
-        return self.filter(sem_mala).distinct()
-
-
-class FerramentaManager(FilialManager.from_queryset(FerramentaQuerySet)):
-    """Manager que usa o FerramentaQuerySet."""
     pass
-    def get_queryset(self):
-        return FerramentaQuerySet(self.model, using=self._db)
-
-    def __getattr__(self, name):
-        if name.startswith('_'):
-            raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
-        return getattr(self.get_queryset(), name)
-
 
 # =============================================================================
 # MALA DE FERRAMENTAS
 # =============================================================================
 
-class MalaFerramentas(models.Model):
+class MalaFerramentas(QRCodeMixin): 
     QR_PREFIX = "qr_code_mala"
 
     class Status(models.TextChoices):
@@ -285,7 +230,6 @@ class Ferramenta(QRCodeMixin):
         Filial, on_delete=models.PROTECT,
         related_name='ferramentas', null=True
     )
-    pedido_compra_origem = models.ForeignKey(PedidoCompra, on_delete=models.SET_NULL, null=True, blank=True)
     
     fornecedor = models.ForeignKey(
         'suprimentos.Parceiro', on_delete=models.SET_NULL,
@@ -459,11 +403,6 @@ class Movimentacao(models.Model):
     )
 
     # Retirada
-    retirado_por = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
-        related_name="ferramentas_retiradas",
-        verbose_name="Retirado por"
-    )
     tipo_uso = models.CharField(
         max_length=30, choices=TipoUso.choices,
         default=TipoUso.VOLANTE, verbose_name="Tipo de Uso"

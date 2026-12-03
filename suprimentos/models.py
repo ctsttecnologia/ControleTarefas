@@ -17,7 +17,6 @@ import uuid
 from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
-from venv import logger
 from django.db.models import Case, DecimalField, F, Q, Sum, Value, When
 from django.conf import settings
 from django.core.validators import FileExtensionValidator, MinValueValidator
@@ -268,18 +267,7 @@ class Material(models.Model):
             "para entrada automática no estoque."
         ),
     )
-    ferramenta_ref = models.ForeignKey(
-        "ferramentas.Ferramenta",
-        on_delete=models.SET_NULL,
-        null=True, blank=True,
-        related_name="materiais_vinculados",
-        verbose_name=_("Ferramenta vinculada"),
-        help_text=_(
-            "Para ferramentas: vincule para atualizar quantidade "
-            "ao receber pedido."
-        ),
-    )
-
+    
     # ── Vínculos com Tributação ──────────────────────────────────────────────
     ncm = models.ForeignKey(
         "tributacao.NCM",
@@ -317,13 +305,7 @@ class Material(models.Model):
         _("Tipo de Controle"), max_length=12,
         choices=ControleEstoque.choices, default=ControleEstoque.QUANTIDADE,
     )
-    # DEPRECATED: substituído por Ferramenta.material (remover após migração)
-    ferramenta_ref = models.ForeignKey(
-        "ferramentas.Ferramenta", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="materiais_vinculados",
-        verbose_name=_("Ferramenta vinculada (obsoleto)"),
-    )
-
+   
     def clean(self):
         super().clean()
         if (self.controle == ControleEstoque.PATRIMONIO
@@ -370,14 +352,6 @@ class Material(models.Model):
             }
         return self.grupo_tributario.calcular_impostos(valor_total, quantidade)
 
-    @property
-    def tem_vinculo_estoque(self):
-        """Verifica se o material está vinculado a um item de estoque."""
-        if self.classificacao == CategoriaMaterial.EPI:
-            return self.equipamento_epi is not None
-        elif self.classificacao == CategoriaMaterial.FERRAMENTA:
-            return self.ferramenta_ref is not None
-        return True
 
     @property
     def info_tributaria_unitaria(self):
@@ -1396,39 +1370,6 @@ class SolicitacaoCompra(TimestampedModel):
 
     # ── Verificação de Verba ─────────────────────────────────────────────────
 
-    def verificar_verba(self):
-        if not self.valor_pedido:
-            return True, "Valor do pedido ainda não definido."
-
-        ano = (
-            self.data_necessaria.year
-            if self.data_necessaria
-            else timezone.now().year
-        )
-        mes = (
-            self.data_necessaria.month
-            if self.data_necessaria
-            else timezone.now().month
-        )
-        verba = self.contrato.verba_do_mes(ano, mes)
-
-        campo_saldo = "saldo_consumo"
-        cat_label = "Consumo"
-        campo_verba = "verba_consumo"
-
-        if self.tipo_insumo in ("EPI", "CREME"):
-            campo_saldo = "saldo_epi"
-            campo_verba = "verba_epi"
-            cat_label = "EPI"
-
-        saldo = getattr(verba, campo_saldo, Decimal("0.00"))
-        if self.valor_pedido > saldo:
-            return False, (
-                f"⚠️ Valor R$ {self.valor_pedido:.2f} excede o saldo de "
-                f"{cat_label}: R$ {saldo:.2f} "
-                f"(Verba: R$ {getattr(verba, campo_verba):.2f})"
-            )
-        return True, "Dentro da verba."
     
     def sincronizar_status_entrega(self, responsavel=None):
         """

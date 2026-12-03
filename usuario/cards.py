@@ -85,10 +85,11 @@ ALL_CARDS = [
     {
         'id': 'estoque',
         'title': 'Estoque',
-        'permission': 'seguranca_trabalho.view_equipamento',
+        'permission': {'seguranca_trabalho.view_equipamento', 'estoque.view_saldoestoque'},
         'icon': 'images/estoque.gif',
         'links': [
             {'url': 'seguranca_trabalho:equipamento_list', 'text': 'Equipamentos e Material', 'permission': 'seguranca_trabalho.view_equipamento'},
+            {'url': 'estoque:relatorio', 'text': 'Estoque Geral', 'permission': 'estoque.view_saldoestoque'},
         ],
     },
     {

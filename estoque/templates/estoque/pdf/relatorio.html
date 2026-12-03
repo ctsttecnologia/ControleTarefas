@@ -1,0 +1,37 @@
+
+{% load l10n %}
+<html><head><meta charset="utf-8"><style>
+@page { size: A4 landscape; margin: 1.6cm 1cm 1.4cm;
+  @top-left { content: "{{ rel.titulo }}"; font-size: 9pt; font-weight: bold; }
+  @top-right { content: "{{ request.user.filial|default:'' }}"; font-size: 8pt; }
+  @bottom-left { content: "Emitido por {{ emitido_por.get_full_name|default:emitido_por.username }} em {{ emitido_em|date:'d/m/Y H:i' }}"; font-size: 7pt; }
+  @bottom-right { content: "Página " counter(page) " de " counter(pages); font-size: 7pt; } }
+body { font-family: sans-serif; font-size: 8pt; }
+table { width: 100%; border-collapse: collapse; }
+thead { display: table-header-group; } tr { page-break-inside: avoid; }
+th { background: #e9ecef; } th, td { border: .5px solid #999; padding: 2px 4px; }
+tfoot td { font-weight: bold; background: #f8f9fa; }
+.filtros { color: #555; margin-bottom: 6px; } .aviso { color: #b00; }
+.assin { margin-top: 40px; display: flex; justify-content: space-around; }
+.assin div { border-top: 1px solid #000; width: 40%; text-align: center; padding-top: 3px; }
+</style></head><body>
+
+<div class="filtros">Filtros:
+  {% for k, v in filtros.items %}<b>{{ k }}</b>: {{ v }}{% if not forloop.last %} | {% endif %}{% empty %}nenhum{% endfor %}
+  — {{ linhas|length }} registro(s)
+</div>
+{% if truncado %}<p class="aviso">Resultado limitado. Refine os filtros.</p>{% endif %}
+
+<table>
+  <thead><tr>{% for c in cab %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for l in linhas %}<tr>{% for v in l %}<td>{{ v|localize|default_if_none:"" }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  {% if totais %}<tfoot><tr>{% for t in totais %}<td>{% if forloop.first %}TOTAL{% else %}{{ t|localize }}{% endif %}</td>{% endfor %}</tr></tfoot>{% endif %}
+</table>
+
+{% if rel.assinatura %}
+<p style="margin-top:20px">Declaro ter recebido os EPIs acima, gratuitamente, e ter sido orientado sobre o uso,
+guarda e conservação, conforme NR-6, item 6.6.1.</p>
+<div class="assin"><div>Colaborador: {{ filtros.funcionario }}</div><div>Responsável SST</div></div>
+{% endif %}
+</body></html>
+

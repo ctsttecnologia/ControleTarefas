@@ -393,7 +393,7 @@ class MaterialForm(forms.ModelForm):
         fields = [
             "descricao", "classificacao", "tipo", "marca",
             "unidade", "valor_unitario", "ncm", "grupo_tributario",
-            "equipamento_epi", "ferramenta_ref", "ativo",
+            "equipamento_epi", "ativo",
         ]
         widgets = {
             "descricao": forms.TextInput(attrs={"class": "form-control"}),
@@ -405,7 +405,6 @@ class MaterialForm(forms.ModelForm):
             "ncm": forms.Select(attrs={"class": "form-select"}),
             "grupo_tributario": forms.Select(attrs={"class": "form-select"}),
             "equipamento_epi": forms.Select(attrs={"class": "form-select"}),
-            "ferramenta_ref": forms.Select(attrs={"class": "form-select"}),
             "ativo": forms.CheckboxInput(attrs={"class": "form-check-input"}),
         }
 

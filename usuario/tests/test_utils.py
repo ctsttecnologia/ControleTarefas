@@ -11,13 +11,26 @@ from core.utils import get_filial_ativa
 @pytest.mark.django_db
 def test_get_filial_ativa_fallback_filial_padrao(usuario_factory, filial_a, filial_b):
     user = usuario_factory()
-    user.filial_ativa = filial_a       # campo lido pelo fallback de get_filial_ativa()
+    user.filial_ativa = filial_a
     user.save()
+    filial_a.usuarios_permitidos.add(user)   # ← faltava
 
     request = MagicMock()
     request.session = {}
 
     assert get_filial_ativa(user, request) == filial_a
+
+@pytest.mark.django_db
+def test_get_filial_ativa_fallback_sem_permissao_retorna_none(usuario_factory, filial_a):
+    """Garante a regra de segurança: filial_ativa sem permissão é ignorada."""
+    user = usuario_factory()
+    user.filial_ativa = filial_a
+    user.save()
+
+    request = MagicMock()
+    request.session = {}
+
+    assert get_filial_ativa(user, request) is None
 
 def test_get_filial_ativa_anonimo():
     user = MagicMock(is_authenticated=False)

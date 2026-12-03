@@ -1,7 +1,9 @@
 from django.urls import path
+from . import views as v
 
 app_name = "estoque"
 
 urlpatterns = [
-    # telas de extrato e saldo entram aqui
+    path("relatorios/<slug:slug>/", v.relatorio, name="relatorio"),
+    path("relatorios/<slug:slug>/<str:formato>/", v.exportar, name="exportar"),
 ]

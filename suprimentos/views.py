@@ -2191,7 +2191,6 @@ class MaterialListView(
         filial = get_filial_ativa(self.request.user, self.request)
         qs = Material.objects.select_related(
             "ncm", "grupo_tributario", "filial",
-            "equipamento_epi", "ferramenta_ref",
         )
         if filial is not None:
             qs = qs.filter(Q(filial=filial) | Q(filial__isnull=True))

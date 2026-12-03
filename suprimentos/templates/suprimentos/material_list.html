@@ -244,7 +244,7 @@
                                 {{ m.descricao }}
                                 {% if m.classificacao == 'EPI' and m.equipamento_epi %}
                                     <i class="bi bi-shield-check text-primary ms-1" title="Vinculado ao SST"></i>
-                                {% elif m.classificacao == 'FERRAMENTA' and m.ferramenta_ref %}
+                                {% elif m.classificacao == 'FERRAMENTA' %}
                                     <i class="bi bi-tools text-warning ms-1" title="Vinculado a Ferramenta"></i>
                                 {% endif %}
                             </td>

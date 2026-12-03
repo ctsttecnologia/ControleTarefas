@@ -10,14 +10,11 @@ from django.db.models.signals import pre_save, post_save
 from django.dispatch import receiver
 from django.utils import timezone
 
+from seguranca_trabalho.signals import _estoque_v2
 from suprimentos.services import gerar_solicitacoes_do_pedido
 from .models import ItemPedido, Pedido, EstoqueConsumo, CategoriaMaterial
 
 logger = logging.getLogger(__name__)
-
-
-def _estoque_v2():
-    return getattr(settings, "ESTOQUE_V2", True)
 
 
 def _gerar_solicitacao_do_pedido(pedido):
@@ -77,37 +74,8 @@ def pedido_recebido_gerar_entrada_estoque(sender, instance, **kwargs):
             or instance.status != Pedido.StatusChoices.RECEBIDO):
         return
 
-    itens = list(instance.itens.select_related(
-        "material", "material__equipamento_epi", "material__ferramenta_ref"))
 
-    try:
-        _atualizar_tributacao(itens)
-    except Exception as e:
-        logger.error("Erro na tributação do pedido %s: %s", instance.numero, e, exc_info=True)
-
-    if _estoque_v2():
-        logger.info("Pedido %s RECEBIDO — entrada de estoque via receber_pc (V2).",
-                    instance.numero)
-        instance.estoque_processado = True
-        return
-
-    # ── LEGADO (ESTOQUE_V2=False) ─────────────────────────────
-    filial = instance.contrato.filial
-    resp_id = instance.recebedor_id or instance.solicitante_id
-    for item in itens:
-        try:
-            cls = item.material.classificacao
-            if cls == CategoriaMaterial.EPI:
-                _entrada_epi(item, item.material, filial, instance, resp_id)
-            elif cls == CategoriaMaterial.CONSUMO:
-                _entrada_consumo(item, item.material, filial, instance, resp_id)
-            elif cls == CategoriaMaterial.FERRAMENTA:
-                _entrada_ferramenta(item, item.material, instance)
-        except Exception as e:
-            logger.error("Erro estoque legado pedido %s: %s", instance.numero, e, exc_info=True)
-    instance.estoque_processado = True
-
-
+   
 # ── Funções legadas (só rodam com ESTOQUE_V2=False) ───────────
 def _entrada_epi(item, material, filial, pedido, responsavel_id):
     from seguranca_trabalho.models import MovimentacaoEstoque
@@ -132,10 +100,3 @@ def _entrada_consumo(item, material, filial, pedido, responsavel_id):
     )
 
 
-def _entrada_ferramenta(item, material, pedido):
-    from ferramentas.models import Ferramenta
-    f = material.ferramenta_ref
-    if not f:
-        logger.warning("Ferramenta '%s' sem vínculo.", material.descricao)
-        return
-    Ferramenta.objects.filter(pk=f.pk).update(quantidade=F("quantidade") + item.quantidade)

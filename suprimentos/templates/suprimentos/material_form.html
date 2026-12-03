@@ -115,14 +115,7 @@
                     <h5 class="text-warning mb-3">
                         <i class="bi bi-tools me-2"></i> Vínculo com Ferramentas
                     </h5>
-                    <div class="mb-3">
-                        <label class="form-label fw-bold">{{ form.ferramenta_ref.label }}</label>
-                        {{ form.ferramenta_ref }}
-                        <div class="form-text">{{ form.ferramenta_ref.help_text }}</div>
-                        {% if form.ferramenta_ref.errors %}
-                            <div class="text-danger small">{{ form.ferramenta_ref.errors }}</div>
-                        {% endif %}
-                    </div>
+                    
                     <div class="card border-warning mt-3" id="bloco-criar-ferramenta">
                         <div class="card-header bg-warning bg-opacity-10 py-2">
                             <div class="form-check">
@@ -295,14 +288,13 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const criarFerrCheck = document.getElementById('id_criar_ferramenta');
     const camposNovaFerr = document.getElementById('campos-nova-ferramenta');
-    const selectFerramenta = document.getElementById('id_ferramenta_ref');
     const blocoCriarFerr = document.getElementById('bloco-criar-ferramenta');
 
     const grupoSelect = document.getElementById('id_grupo_tributario');
     const preview = document.getElementById('grupo-trib-preview');
 
     function toggleBlocos() {
-        const val = classificacao.value;
+        const val = classificacao.value;    
         blocoEpi.style.display = val === 'EPI' ? 'block' : 'none';
         blocoFerramenta.style.display = val === 'FERRAMENTA' ? 'block' : 'none';
         if (val !== 'EPI') {
@@ -326,17 +318,6 @@ document.addEventListener('DOMContentLoaded', function () {
             blocoCriarEpi.style.display = 'block';
         }
         camposNovoEpi.style.display = criarEpiCheck.checked ? 'block' : 'none';
-    }
-
-    function toggleCriarFerr() {
-        if (selectFerramenta.value) {
-            blocoCriarFerr.style.display = 'none';
-            criarFerrCheck.checked = false;
-            camposNovaFerr.style.display = 'none';
-        } else {
-            blocoCriarFerr.style.display = 'block';
-        }
-        camposNovaFerr.style.display = criarFerrCheck.checked ? 'block' : 'none';
     }
 
     function carregarPreviewGrupo() {
@@ -376,7 +357,6 @@ document.addEventListener('DOMContentLoaded', function () {
     criarEpiCheck.addEventListener('change', toggleCriarEpi);
     selectEquipamento.addEventListener('change', toggleCriarEpi);
     criarFerrCheck.addEventListener('change', toggleCriarFerr);
-    selectFerramenta.addEventListener('change', toggleCriarFerr);
     if (grupoSelect) {
         grupoSelect.addEventListener('change', carregarPreviewGrupo);
     }

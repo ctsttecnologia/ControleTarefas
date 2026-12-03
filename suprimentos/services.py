@@ -16,8 +16,8 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
-from seguranca_trabalho.models import Equipamento
 from ferramentas.models import Ferramenta as FerramentaModel
+from seguranca_trabalho.models import Equipamento
 from suprimentos.models import (
     Material, CategoriaMaterial, TipoMaterial, UnidadeMedida,
 )
@@ -512,31 +512,6 @@ def criar_equipamento_epi_from_form(material, form, filial):
     )
     return equipamento
 
-
-def criar_ferramenta_from_form(material, form, filial):
-    """Cria uma Ferramenta no módulo Ferramentas vinculada ao Material."""
-    codigo = form.cleaned_data.get('ferr_codigo', '').strip()
-    if not codigo:
-        codigo = f"FERR-{uuid.uuid4().hex[:8].upper()}"
-
-    ferramenta = FerramentaModel.objects.create(
-        nome=material.descricao,
-        codigo_identificacao=codigo,
-        patrimonio=form.cleaned_data.get('ferr_patrimonio') or None,
-        fabricante_marca=material.marca or None,
-        localizacao_padrao=form.cleaned_data['ferr_localizacao'],
-        data_aquisicao=form.cleaned_data['ferr_data_aquisicao'],
-        quantidade=form.cleaned_data.get('ferr_quantidade') or 0,
-        fornecedor=form.cleaned_data.get('ferr_fornecedor'),
-        filial=filial,
-        status=FerramentaModel.Status.DISPONIVEL,
-    )
-    material.ferramenta_ref = ferramenta
-    material.save(update_fields=['ferramenta_ref'])
-    logger.info(
-        f"Ferramenta criada: {ferramenta.nome} ({codigo}) para filial {filial}"
-    )
-    return ferramenta
 
 def gerar_solicitacoes_do_pedido(pedido):
     """
