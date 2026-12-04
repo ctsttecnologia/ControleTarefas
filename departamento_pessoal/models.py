@@ -264,6 +264,8 @@ class Funcionario(models.Model):
             ("view_salario", "Pode ver salario"),
             ("view_documento_completo", "Pode ver número completo de documentos sensíveis"),
             ("view_botoes", "Pode ver botões"),
+            ("exportar_funcionario", "Pode exportar dados de funcionários"),
+            ("view_all_funcionario", "Pode ver todos os funcionários da filial"),
         ]
 
     def __str__(self):

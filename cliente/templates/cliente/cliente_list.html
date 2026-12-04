@@ -47,7 +47,7 @@
             </a>
             {% endif %}
 
-            {% if perms.cliente.view_cliente or user.is_superuser %}
+            {% if perms.cliente.exportar_cliente or user.is_superuser %}
             <a href="{% url 'cliente:exportar_excel' %}" class="btn btn-outline-success">
                 <i class="bi bi-file-earmark-spreadsheet me-1"></i> Exportar
             </a>

@@ -178,6 +178,7 @@ class Cliente(models.Model):
         ]
         permissions = [
             ("view_all_cliente", "Pode ver todos os clientes da filial"),
+            ("exportar_cliente", "Pode exportar dados de clientes"),
         ]
 
     

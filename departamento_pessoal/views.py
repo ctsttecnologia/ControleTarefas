@@ -595,7 +595,7 @@ def baixar_relatorio_erros(request):
 # CRUD — FUNCIONÁRIOS
 # ═══════════════════════════════════════════════════════════════════════════════
 class FuncionarioListView(DPBaseMixin, ListView):
-    permission_required = f'{APP_LABEL}.view_funcionario'
+    permission_required = f'{APP_LABEL}.view_funcionario', f'{APP_LABEL}.view_all_funcionario'
     model = Funcionario
     template_name = 'departamento_pessoal/lista_funcionarios.html'
     context_object_name = 'funcionarios'

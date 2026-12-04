@@ -1,35 +1,34 @@
 
 # cliente/views.py
 
+import logging
+
 import openpyxl
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
-from documentos.models import Documento
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.messages.views import SuccessMessageMixin
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import models as db_models
 from django.db.models import Q
-from django.http import HttpResponse, JsonResponse, request
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
 from django.views.generic import (
     CreateView, DeleteView, DetailView, ListView, UpdateView,
 )
 
-from core.mixins import AppPermissionMixin, FuncionarioRequiredMixin, ViewFilialScopedMixin
 from core.decorators import app_permission_required
+from core.mixins import AppPermissionMixin, FuncionarioRequiredMixin, ViewFilialScopedMixin
+from core.utils import get_filial_ativa, usuario_ve_todas_filiais, write_cell
+from documentos.models import Documento
 from logradouro.models import Logradouro
-from usuario.models import Filial
 
 from .forms import ClienteForm, ImportacaoMassaForm
 from .models import Cliente
 from .services.importacao_massa import gerar_planilha_modelo, processar_planilha
-import logging
-from core.utils import get_filial_ativa, write_cell
-
 
 logger = logging.getLogger(__name__)
 audit_logger = logging.getLogger('audit')
@@ -38,94 +37,73 @@ _APP = 'cliente'
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# MIXIN CENTRAL DE FILIAL
+# REGRAS DE VISIBILIDADE (fonte única: usadas por CBVs e FBVs)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class FilialAtivaMixin:
+def usuario_pode_ver_todos_clientes(user):
     """
-    Obtém a filial ativa com prioridade para o seletor da sessão.
-    Fallbacks: user.filial_ativa → funcionario.filial.
+    True se o usuário enxerga todos os clientes da(s) filial(is) a que tem acesso:
+    superuser, administrador (todas as filiais) ou permissão global.
+    """
+    return (
+        user.is_superuser
+        or usuario_ve_todas_filiais(user)
+        or user.has_perm('cliente.view_all_cliente')
+    )
 
-    Independente do ViewFilialScopedMixin:
-    - ViewFilialScopedMixin → filtra get_queryset() via FilialManager.for_request()
-    - FilialAtivaMixin       → fornece utilitários para recuperar a filial ativa
+
+def aplicar_visibilidade_cliente(user, queryset):
+    """
+    Camada 2: visibilidade por perfil.
+    A restrição por filial (Camada 1) já deve ter sido aplicada ao queryset.
+    """
+    if usuario_pode_ver_todos_clientes(user):
+        return queryset
+
+    # Usuário comum → apenas o cliente onde o Funcionario dele está alocado
+    funcionario = getattr(user, 'funcionario', None)
+    if funcionario and funcionario.cliente_id:
+        return queryset.filter(pk=funcionario.cliente_id)
+
+    # Sem vínculo → nada
+    return queryset.none()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# MIXINS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class ClienteVisibilityMixin:
+    """
+    Controla a visibilidade dos clientes conforme o perfil do usuário.
+
+    A filial ativa vem de ViewFilialScopedMixin.get_filial_ativa(), que usa
+    core.utils.get_filial_ativa() como fonte única de verdade.
     """
 
-    def get_filial_ativa(self):
-        filial = self.request.session.get('active_filial')
+    def can_view_all(self):
+        return usuario_pode_ver_todos_clientes(self.request.user)
 
-        if filial:
-            try:
-                get_filial_ativa(request.user, request)
-            except Filial.DoesNotExist:
-                pass
-
-        user = self.request.user
-        filial_ativa = getattr(user, 'filial_ativa', None)
-        if filial_ativa:
-            return filial_ativa
-
-        # Import tardio para evitar ciclos
-        from departamento_pessoal.models import Funcionario
-        try:
-            funcionario = Funcionario.objects.select_related('filial').get(usuario=user)
-            return funcionario.filial
-        except Funcionario.DoesNotExist:
-            pass
-
-        return None
+    def apply_visibility(self, queryset):
+        return aplicar_visibilidade_cliente(self.request.user, queryset)
 
     def get_filial_ativa_id(self):
         filial = self.get_filial_ativa()
         return filial.id if filial else None
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# MIXIN DE VISIBILIDADE
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class ClienteVisibilityMixin(FilialAtivaMixin):
-    """
-    Controla a visibilidade dos clientes conforme o perfil do usuário.
-
-    """
-
-    def apply_visibility(self, queryset):
-        user = self.request.user
-
-        # Superuser → tudo
-        if user.is_superuser:
-            return queryset
-
-        # Permissão global → tudo da filial (já filtrada pelo FilialManager)
-        if user.has_perm('cliente.view_all_cliente'):
-            return queryset
-
-        # Usuário comum → apenas clientes onde o Funcionario dele está alocado
-        funcionario = getattr(user, 'funcionario', None)
-        if funcionario and funcionario.cliente_id:
-            return queryset.filter(pk=funcionario.cliente_id)
-
-        # Sem vínculo → nada
-        return queryset.none()
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# MIXIN BASE
-# ═══════════════════════════════════════════════════════════════════════════════
-
 class ClienteBaseMixin(
-    FuncionarioRequiredMixin, AppPermissionMixin,
-    ClienteVisibilityMixin, ViewFilialScopedMixin,
+    ViewFilialScopedMixin, FuncionarioRequiredMixin, AppPermissionMixin,
+    ClienteVisibilityMixin,
 ):
     """
     Mixin base para as CBVs de Cliente.
 
     MRO:
-      1. FuncionarioRequiredMixin → autenticação + vínculo com Funcionario
-      2. AppPermissionMixin       → permissão do app 'cliente'
-      3. ClienteVisibilityMixin   → apply_visibility() + FilialAtivaMixin
-      4. ViewFilialScopedMixin    → get_queryset() filtrado por filial
+      1. ViewFilialScopedMixin    → get_queryset() filtrado por filial + get_filial_ativa()
+      2. FuncionarioRequiredMixin → autenticação + vínculo com Funcionario
+      3. AppPermissionMixin       → permissão do app 'cliente'
+      4. ClienteVisibilityMixin   → apply_visibility() / can_view_all()
     """
     model = Cliente
     form_class = ClienteForm
@@ -134,34 +112,42 @@ class ClienteBaseMixin(
     modulo_nome = 'Cliente'
 
 
-# ═════════════════════
+# ═══════════════════════════════════════════════════════════════════════════════
 # CRUD
-# ════════════════════
+# ═══════════════════════════════════════════════════════════════════════════════
+
 class ClienteListView(ClienteBaseMixin, ListView):
     permission_required = 'cliente.view_cliente'
     template_name = 'cliente/cliente_list.html'
     context_object_name = 'clientes'
     paginate_by = 10
 
+    def has_permission(self):
+        user = self.request.user
+        return user.is_authenticated and (
+            user.is_superuser
+            or user.has_perm('cliente.view_cliente')
+            or user.has_perm('cliente.view_all_cliente')
+        )
+
     def dispatch(self, request, *args, **kwargs):
         """Bloqueia usuários sem Funcionario e sem permissão global."""
-        if request.user.is_authenticated and not request.user.is_superuser:
-            if not request.user.has_perm('cliente.view_all_cliente'):
-                try:
-                    _ = request.user.funcionario
-                except ObjectDoesNotExist:
-                    return render(request, 'cliente/acesso_negado.html', {
-                        'titulo': 'Acesso Restrito',
-                        'mensagem': (
-                            'Sua conta não está vinculada a um registro de '
-                            'funcionário, por isso não pode acessar o módulo '
-                            'de Clientes.'
-                        ),
-                    }, status=403)
+        if request.user.is_authenticated and not self.can_view_all():
+            try:
+                _ = request.user.funcionario
+            except ObjectDoesNotExist:
+                return render(request, 'cliente/acesso_negado.html', {
+                    'titulo': 'Acesso Restrito',
+                    'mensagem': (
+                        'Sua conta não está vinculada a um registro de '
+                        'funcionário, por isso não pode acessar o módulo '
+                        'de Clientes.'
+                    ),
+                }, status=403)
         return super().dispatch(request, *args, **kwargs)
 
     def get_queryset(self):
-        # Camada 1: filial (ViewFilialScopedMixin → for_request)
+        # Camada 1: filial (ViewFilialScopedMixin)
         queryset = super().get_queryset().select_related('logradouro')
 
         # Camada 2: visibilidade por perfil
@@ -183,10 +169,7 @@ class ClienteListView(ClienteBaseMixin, ListView):
         context = super().get_context_data(**kwargs)
         context['termo_pesquisa'] = self.request.GET.get('q', '')
         context['filial_ativa'] = self.get_filial_ativa()
-        context['can_view_all'] = (
-            self.request.user.is_superuser
-            or self.request.user.has_perm('cliente.view_all_cliente')
-        )
+        context['can_view_all'] = self.can_view_all()
 
         if context.get('paginator'):
             context['total_clientes'] = context['paginator'].count
@@ -202,18 +185,15 @@ class ClienteCreateView(ClienteBaseMixin, SuccessMessageMixin, CreateView):
     success_message = "✅ Cliente cadastrado com sucesso!"
 
     def form_valid(self, form):
-        # Atribui a filial ativa (prioriza seletor da sessão)
         filial_ativa = self.get_filial_ativa()
-
-        if filial_ativa:
-            form.instance.filial = filial_ativa
-        elif not self.request.user.is_superuser:
+        if not filial_ativa:
             messages.error(
                 self.request,
                 "Nenhuma filial selecionada. Escolha uma filial no menu superior."
             )
             return self.form_invalid(form)
 
+        form.instance.filial = filial_ativa
         return super().form_valid(form)
 
     def get_context_data(self, **kwargs):
@@ -229,8 +209,7 @@ class ClienteUpdateView(ClienteBaseMixin, SuccessMessageMixin, UpdateView):
 
     def get_queryset(self):
         """Só edita clientes que o usuário pode ver."""
-        qs = super().get_queryset()
-        return self.apply_visibility(qs)
+        return self.apply_visibility(super().get_queryset())
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -241,12 +220,10 @@ class ClienteUpdateView(ClienteBaseMixin, SuccessMessageMixin, UpdateView):
 class ClienteDeleteView(ClienteBaseMixin, DeleteView):
     permission_required = 'cliente.delete_cliente'
     template_name = 'cliente/cliente_confirm_delete.html'
-    success_url = reverse_lazy('cliente:lista_clientes')
 
     def get_queryset(self):
         """Só exclui clientes que o usuário pode ver."""
-        qs = super().get_queryset()
-        return self.apply_visibility(qs)
+        return self.apply_visibility(super().get_queryset())
 
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
@@ -285,8 +262,7 @@ class ClienteDetailView(ClienteBaseMixin, DetailView):
 
     def get_queryset(self):
         """Só mostra detalhes de clientes que o usuário pode ver."""
-        qs = super().get_queryset().prefetch_related('documentos_cliente')
-        return self.apply_visibility(qs)
+        return self.apply_visibility(super().get_queryset())
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -294,7 +270,7 @@ class ClienteDetailView(ClienteBaseMixin, DetailView):
             self.object.documentos_cliente
             .filter(excluido_em__isnull=True)
             .exclude(status__in=[Documento.StatusChoices.RENOVADO,
-                                Documento.StatusChoices.ARQUIVADO])
+                                 Documento.StatusChoices.ARQUIVADO])
             .order_by('data_vencimento')
         )
         context['filial_ativa'] = self.get_filial_ativa()
@@ -307,14 +283,11 @@ class ClienteDetailView(ClienteBaseMixin, DetailView):
 
 class ExportarClientesExcelView(ClienteBaseMixin, ListView):
     """Exporta clientes para Excel respeitando filial + visibilidade."""
-    model = Cliente
-    app_label_required = _APP
-    permission_required = 'cliente.view_cliente'
+    permission_required = 'cliente.exportar_cliente'
 
     def get_queryset(self):
         qs = super().get_queryset().select_related('logradouro')
-        qs = self.apply_visibility(qs)
-        return qs.order_by('nome')
+        return self.apply_visibility(qs).order_by('nome')
 
     def get(self, request, *args, **kwargs):
         clientes = self.get_queryset()
@@ -340,6 +313,7 @@ class ExportarClientesExcelView(ClienteBaseMixin, ListView):
             cell.fill = header_fill
             ws.column_dimensions[get_column_letter(col_num)].width = 25
 
+        total_linhas = 0
         for row_num, cliente in enumerate(clientes, 2):
             valores = [
                 cliente.pk,
@@ -355,12 +329,13 @@ class ExportarClientesExcelView(ClienteBaseMixin, ListView):
             ]
             for col_num, valor in enumerate(valores, 1):
                 write_cell(ws, row_num, col_num, valor)
+            total_linhas += 1
 
         audit_logger.info(
             "EXPORT_CLIENTES user_id=%s filial=%s linhas=%s ip=%s",
-            request.user.pk, self.get_filial_ativa_id(), clientes.count(),
+            request.user.pk, self.get_filial_ativa_id(), total_linhas,
             request.META.get('REMOTE_ADDR', '-'),
-        )        
+        )
 
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -373,23 +348,6 @@ class ExportarClientesExcelView(ClienteBaseMixin, ListView):
 # ═══════════════════════════════════════════════════════════════════════════════
 # VIEWS AJAX / AUTOCOMPLETE
 # ═══════════════════════════════════════════════════════════════════════════════
-
-def _aplicar_visibilidade_cliente_fbv(request, queryset):
-    """Helper para aplicar visibilidade em FBVs (replica ClienteVisibilityMixin)."""
-    user = request.user
-
-    if user.is_superuser:
-        return queryset
-
-    if user.has_perm('cliente.view_all_cliente'):
-        return queryset
-
-    funcionario = getattr(user, 'funcionario', None)
-    if funcionario and funcionario.cliente_id:
-        return queryset.filter(pk=funcionario.cliente_id)
-
-    return queryset.none()
-
 
 @login_required
 @app_permission_required(_APP)
@@ -404,7 +362,7 @@ def cliente_autocomplete_view(request):
     qs = Cliente.objects.for_request(request)
 
     # Camada 2: visibilidade por perfil
-    qs = _aplicar_visibilidade_cliente_fbv(request, qs)
+    qs = aplicar_visibilidade_cliente(request.user, qs)
 
     # Camada 3: busca
     if term:
@@ -412,7 +370,7 @@ def cliente_autocomplete_view(request):
             Q(razao_social__icontains=term) | Q(nome__icontains=term)
         )
 
-    clientes = qs.values('id', 'razao_social')[:10]
+    clientes = qs.order_by('razao_social').values('id', 'razao_social')[:10]
     return JsonResponse(list(clientes), safe=False)
 
 
@@ -450,17 +408,6 @@ def ajax_buscar_logradouros(request):
 # IMPORTAÇÃO EM MASSA
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _resolver_filial_ativa(request):
-    """Helper para FBVs: prioriza sessão, depois user.filial_ativa."""
-    filial_id = request.session.get('active_filial_id')
-    if filial_id:
-        try:
-            return Filial.objects.get(pk=filial_id)
-        except Filial.DoesNotExist:
-            pass
-    return getattr(request.user, 'filial_ativa', None)
-
-
 @login_required
 @app_permission_required(_APP)
 def download_modelo_view(request):
@@ -480,15 +427,15 @@ def download_modelo_view(request):
 @app_permission_required(_APP)
 def importacao_massa_view(request):
     """Upload e processamento da planilha de clientes."""
-    # Exige permissão granular de criação
-    if not request.user.has_perm('cliente.add_cliente'):
+    if not filial('cliente.add_cliente'):
         messages.error(
             request,
             "Você não tem permissão para importar clientes em massa."
         )
         return redirect('cliente:lista_clientes')
 
-    filial = _resolver_filial_ativa(request)
+    # Mesma fonte de verdade das CBVs (core.utils)
+    filial = get_filial_ativa(request.user, request)
 
     if request.method == "POST":
         form = ImportacaoMassaForm(request.POST, request.FILES)
