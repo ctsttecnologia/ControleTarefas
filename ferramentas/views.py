@@ -170,12 +170,17 @@ class DashboardView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixi
         )
 
     def _mala_stats(self, qs):
+        disponivel_q = Q(status=MalaFerramentas.Status.DISPONIVEL)
+        em_uso_q = Q(status=MalaFerramentas.Status.EM_USO)
+
         return qs.aggregate(
-            total_count=Count('id'),
-            disponivel_count=Count('id', filter=Q(status=MalaFerramentas.Status.DISPONIVEL)),
-            em_uso_count=Count('id', filter=Q(status=MalaFerramentas.Status.EM_USO)),
-            total_sum=Sum('quantidade'),
-            disponivel_sum=Sum('quantidade', filter=Q(status=MalaFerramentas.Status.DISPONIVEL)),
+            # distinct=True é obrigatório: o Sum em 'itens__' faz JOIN e
+            # duplicaria as linhas de mala, inflando os Count simples.
+            total_count=Count('id', distinct=True),
+            disponivel_count=Count('id', filter=disponivel_q, distinct=True),
+            em_uso_count=Count('id', filter=em_uso_q, distinct=True),
+            total_sum=Sum('itens__quantidade'),
+            disponivel_sum=Sum('itens__quantidade', filter=disponivel_q),
         )
 
     def _totais(self, f, m, movs_qs, ativ_qs):
