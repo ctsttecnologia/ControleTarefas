@@ -34,18 +34,18 @@
                         {% for link in card.links %}
                             {% if link.url %}
                                 {% if '/' in link.url %}
-                                    <a href="{{ link.url }}" class="card-link">{{ link.text }}</a>
+                                    <a href="{{ link.url }}" class="card-link" title="{{ link.title }}">{{ link.text }}</a>
                                 {% else %}
-                                    <a href="{% url link.url %}" class="card-link">{{ link.text }}</a>
+                                    <a href="{% url link.url %}" class="card-link" title="{{ link.title }}">{{ link.text }}</a>
                                 {% endif %}
                             {% else %}
-                                <span class="card-link disabled">{{ link.text }} (em breve)</span>
+                                <span class="card-link disabled" title="{{ link.title }}">{{ link.text }} (em breve)</span>
                             {% endif %}
                         {% endfor %}
                     </div>
                     <!-- Adicionando o ícone do card -->
                     <div class="card-icon-wrapper">
-                        <img src="{% static card.icon %}" class="card-icon" alt="Ícone de {{ card.title }}">
+                        <img src="{% static card.icon %}" class="card-icon" alt="Ícone de {{ card.title }}" title="{{ card.title }}">
                     </div>
                 </div>
             </div>
