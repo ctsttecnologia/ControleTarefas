@@ -120,6 +120,8 @@ class DashboardView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixi
         ('ferramentas:termoderesponsabilidade_list', 'Termos', 'bi-file-earmark-text', 'outline-warning', 'ferramentas.view_termoderesponsabilidade'),
         ('ferramentas:importar_ferramentas', 'Importar', 'bi-upload', 'outline-secondary', 'ferramentas.importar_ferramenta'),
         ('ferramentas:imprimir_qrcodes', 'Imprimir QR', 'bi-qr-code', 'outline-dark', 'ferramentas.view_ferramenta'),
+        ('ferramentas:imprimir_qrcodes', 'Imprimir QR', 'bi-qr-code', 'outline-dark', 'ferramentas.view_qrcode_ferramenta'),
+
     ]
 
     def _acoes_permitidas(self):
@@ -160,7 +162,9 @@ class DashboardView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixi
             'status_malas': m_stats,
             'status_total': self._totais(f_stats, m_stats, movimentacoes_qs, atividades_qs),
             'acoes_rapidas': self._acoes_permitidas(),
-            'pode_gerar_qr': self.request.user.has_perm('ferramentas.change_ferramenta'),
+            'pode_gerar_qr': self.request.user.has_perm('ferramentas.change_ferramenta', 'ferramentas.gerar_qrcode_ferramenta'),
+
+
 
 
             # Gráficos
@@ -301,7 +305,7 @@ class FerramentaDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialSco
         context = super().get_context_data(**kwargs)
         f = self.object
         movs = list(f.movimentacoes.all())
-
+        
         # Gráfico: últimos 6 meses, com zero nos meses sem uso
         meses = _ultimos_meses(6)
         contagem = {
@@ -322,6 +326,8 @@ class FerramentaDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialSco
                 'data': [contagem.get((m.year, m.month), 0) for m in meses],
             },
             titulo_pagina=f"Painel de Controle: {f.nome}",
+            pode_ver_qr=self.request.user.has_perm('ferramentas.view_qrcode_ferramenta'),
+            pode_gerar_qr=self.request.user.has_perm('ferramentas.gerar_qrcode_ferramenta'),
         )
         return context
 
@@ -437,6 +443,7 @@ class MalaDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMix
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         mala = self.object
+        user = self.request.user
         context['movimentacoes'] = mala.movimentacoes.all()
         context['atividades'] = mala.atividades.all()[:20]
         context['movimentacao_ativa'] = next(
@@ -450,6 +457,8 @@ class MalaDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMix
             .prefetch_related('assinaturas')
             .order_by('-data_retirada')
         )
+        context['pode_ver_qr'] = user.has_perm('ferramentas.view_qrcode_mala')
+        context['pode_gerar_qr'] = user.has_perm('ferramentas.gerar_qrcode_mala')
         return context
 
 
@@ -1024,6 +1033,7 @@ class ImportarFerramentasView(LoginRequiredMixin, AppPermissionMixin, FormView):
 # ============================================================
 class ImprimirQRCodesView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin, ListView):
     app_label_required = _APP
+    permission_required = 'ferramentas.view_qrcode_ferramenta'
     model = Ferramenta
     template_name = 'ferramentas/imprimir_qrcodes.html'
     context_object_name = 'ferramentas'
@@ -1069,7 +1079,7 @@ class ResultadoScanView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScoped
 
 class GerarQRCodesView(LoginRequiredMixin, AppPermissionMixin, SSTPermissionMixin, View):
     app_label_required = _APP
-    permission_required = 'ferramentas.change_ferramenta'
+    permission_required = 'ferramentas.gerar_qrcode_ferramenta'
 
     def post(self, request, *args, **kwargs):
         forcar = request.POST.get('forcar') == '1'
@@ -1080,6 +1090,32 @@ class GerarQRCodesView(LoginRequiredMixin, AppPermissionMixin, SSTPermissionMixi
             + (" (recriando todos)." if forcar else " (apenas os pendentes)."),
         )
         return redirect('ferramentas:ferramenta_list')
+
+class GerarQRCodeItemView(LoginRequiredMixin, AppPermissionMixin, ItemRetrievalMixin, View):
+    """Gera/regera o QR de uma ferramenta ou mala específica."""
+    app_label_required = _APP
+    permission_required = 'ferramentas.gerar_qrcode_ferramenta'  # default, ajustado no dispatch
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        self.model = MalaFerramentas if kwargs.get('tipo') == 'mala' else Ferramenta
+        self.permission_required = (
+            'ferramentas.gerar_qrcode_mala' if self.model is MalaFerramentas
+            else 'ferramentas.gerar_qrcode_ferramenta'
+        )
+        return super().dispatch(request, *args, **kwargs)
+
+    def post(self, request, tipo, pk):
+        item = self._get_item_seguro(self.model, pk)
+        try:
+            item.regenerar_qr()
+            messages.success(request, f"QR Code de '{item.nome}' gerado com sucesso.")
+        except Exception as e:
+            logger.exception("Erro ao gerar QR de %s #%s", tipo, pk)
+            messages.error(request, f"Erro ao gerar QR Code: {e}")
+        return redirect(item.get_absolute_url())
+
 
 # =============================================================================
 # TERMOS DE RESPONSABILIDADE

@@ -1,4 +1,3 @@
-
 from django import template
 from django.urls import reverse
 
@@ -28,7 +27,9 @@ ACOES = [
     ('ferramentas:importar_ferramentas', 'Importar Planilha', 'bi-upload', 'ferramentas.importar_ferramenta'),
     ('ferramentas:download_template', 'Baixar Modelo', 'bi-file-earmark-spreadsheet',
      'ferramentas.importar_ferramenta'),
-    ('ferramentas:imprimir_qrcodes', 'Imprimir QR Codes', 'bi-qr-code', 'ferramentas.view_ferramenta'),
+    None,  # divisor
+    ('ferramentas:imprimir_qrcodes', 'Imprimir QR Codes', 'bi-qr-code',
+     'ferramentas.view_qrcode_ferramenta'),
 ]
 
 
@@ -58,5 +59,5 @@ def ferramentas_menu(context):
     return {
         'nav': nav,
         'acoes': acoes,
-        'pode_gerar_qr': user.has_perm('ferramentas.change_ferramenta'),
+        'pode_gerar_qr': user.has_perm('ferramentas.gerar_qrcode_ferramenta'),
     }

@@ -36,6 +36,15 @@ class QRCodeMixin(models.Model):
     class Meta:
         abstract = True
 
+    def regenerar_qr(self):
+        if self.qr_code:
+            self.qr_code.delete(save=False)
+        self._codigo_original = None
+        self.qr_code = None
+        self._atualizar_qr()
+        self.save(update_fields=["qr_code"])
+
+
     @classmethod
     def from_db(cls, db, field_names, values):
         inst = super().from_db(db, field_names, values)
@@ -133,6 +142,8 @@ class MalaFerramentas(QRCodeMixin):
             ("gerenciar_malas", "Pode gerenciar malas de ferramentas"),
             ("download_malas_qr", "Pode baixar QR Code das malas"),
             ("imprimir_malas_qr", "Pode imprimir QR Codes das malas"),
+            ("view_qrcode_mala", "Pode visualizar QR Code das malas"),
+            ("gerar_qrcode_mala", "Pode gerar/regerar QR Code das malas"),
         ]
 
     def __str__(self):
@@ -272,6 +283,9 @@ class Ferramenta(QRCodeMixin):
             ("retirar_ferramenta", "Pode realizar retirada de ferramenta"),
             ("devolver_ferramenta", "Pode realizar devolução de ferramenta"),
             ("importar_ferramenta", "Pode importar ferramentas via planilha"),
+            ("view_qrcode_ferramenta", "Pode visualizar QR Code das ferramentas"),
+            ("gerar_qrcode_ferramenta", "Pode gerar/regerar QR Code das ferramentas"),
+
         ]
         
     def __str__(self):

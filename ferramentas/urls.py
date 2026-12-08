@@ -22,7 +22,7 @@ urlpatterns = [
     path('malas/nova/', views.MalaCreateView.as_view(), name='mala_create'),
     path('malas/<int:pk>/', views.MalaDetailView.as_view(), name='mala_detail'),
     path('malas/<int:pk>/editar/', views.MalaUpdateView.as_view(), name='mala_update'),
-
+    
     # -- URLs de Movimentação (Retirada e Devolução) --   
     path('ferramentas/<int:ferramenta_pk>/retirar/', views.MovimentacaoCreateView.as_view(), name='retirar_ferramenta'),
     path('malas/<int:mala_pk>/retirar/', views.MovimentacaoCreateView.as_view(), name='retirar_mala'),
@@ -31,6 +31,7 @@ urlpatterns = [
 
     # -- URLs Utilitárias (QR Code, Importação, etc.) --
     path('qrcodes/gerar/', views.GerarQRCodesView.as_view(), name='gerar_qrcodes_view'),
+    path("qrcode/<str:tipo>/<int:pk>/gerar/", views.GerarQRCodeItemView.as_view(), name="gerar_qrcode_item"),
     path('qrcodes/imprimir/', views.ImprimirQRCodesView.as_view(), name='imprimir_qrcodes'),
     path('scan/<str:codigo_identificacao>/', views.ResultadoScanView.as_view(), name='resultado_scan'),
     path('importar/', views.ImportarFerramentasView.as_view(), name='importar_ferramentas'),
