@@ -4,31 +4,51 @@ import os
 from typing import Optional
 import uuid
 from django.conf import settings
-from django.contrib import admin, messages
+from django.contrib import messages
 from django.contrib.auth.mixins import AccessMixin, PermissionRequiredMixin
-from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.db import models
 from django.db.models import Q, QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from requests import request
-from core.utils import get_filial_ativa
 from PIL import Image
 from core.magic_utils import get_mime_type
 
+from core.utils import get_filial_ativa
 from core.validators import SecureFileValidator
 from usuario.models import Filial
 from .forms import ChangeFilialForm
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import ObjectDoesNotExist
 from django.contrib.auth.mixins import UserPassesTestMixin
-
+from core.exceptions import ForaDaFilialError
 
 
 # =============================================================================
 # == MIXINS DE PERMISSÃO E ESCOPO (ARQUITETURA DE 3 NÍVEIS)
 # =============================================================================
+
+def escopo_filial(qs, request, field="filial", incluir_globais=False):
+    """Fonte única de escopo por filial (CBV e FBV)."""
+    from core.utils import get_filial_ativa, usuario_ve_todas_filiais
+    filial = get_filial_ativa(request.user, request)
+    if filial is not None:
+        cond = Q(**{field: filial})
+        if incluir_globais:
+            cond |= Q(**{f"{field}__isnull": True})
+        return qs.filter(cond)
+    if usuario_ve_todas_filiais(request.user):
+        return qs          # "Todas as filiais"
+    return qs.none()
+
+
+def get_object_filial(request, qs, field="filial", **lookup):
+    """get_object_or_404 já respeitando a filial ativa."""
+    from django.shortcuts import get_object_or_404
+    if isinstance(qs, type):
+        qs = qs.objects.all()
+    return get_object_or_404(escopo_filial(qs, request, field), **lookup)
 
 class AdminOrPermissionRequiredMixin(PermissionRequiredMixin):
     """Libera superusuário/administrador; senão exige permission_required."""
@@ -75,40 +95,24 @@ class ViewFilialScopedMixin:
     """
 
     filial_field = 'filial'
+    filial_incluir_globais = False 
 
-    def get_filial_ativa(self, request: Optional["HttpRequest"] = None) -> Optional["Filial"]:
-        """
-        Fonte única para resolver a filial ativa de um usuário.
+    def get_filial_ativa(self, request=None):
+        request = request or getattr(self, "request", None)
+        return get_filial_ativa(request.user, request) if request else None
 
-        Ordem de prioridade:
-        1. ID em `request.session[SESSION_FILIAL_ATIVA]` — se válido e pertencer ao usuário
-        2. `user.filial_ativa` (fallback)
-
-        Returns:
-            Instância de Filial ou None.
-        """
-        request = request or getattr(self, 'request', None)
-        if request is None:
-            return None
-
-        # Import lazy para evitar import circular
-        from core.utils import get_filial_ativa
-
-        return get_filial_ativa(request.user, request)
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        return escopo_filial(
+            super().get_queryset(), self.request,
+            self.filial_field, self.filial_incluir_globais,
+        )
 
-        # Superuser e administrador veem tudo, sem filtro de filial
-        from core.utils import usuario_ve_todas_filiais
-        if usuario_ve_todas_filiais(self.request.user):
-            return qs
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx.setdefault("filial_ativa", self.get_filial_ativa())
+        return ctx
 
-        filial = self.get_filial_ativa()
-        if filial is None:
-            return qs.none()
-
-        return qs.filter(**{self.filial_field: filial})
 
 class TecnicoScopeMixin:
     tecnico_scope_lookup = None
@@ -200,8 +204,18 @@ class AppPermissionMixin(PermissionRequiredMixin):
         if user.is_superuser:
             return True
 
+        # 1. Permissão do app
+        if self.app_label_required and not user.has_module_perms(self.app_label_required):
+            return False
+
+        # 2. Permissão específica da view (se definida)
         if self.permission_required:
-            return super().has_permission()
+            perms = (
+                (self.permission_required,)
+                if isinstance(self.permission_required, str)
+                else self.permission_required
+            )
+            return user.has_perms(perms)
 
         if self.app_label_required:
             all_perms = user.get_all_permissions()
@@ -215,6 +229,10 @@ class AppPermissionMixin(PermissionRequiredMixin):
             f"{self.__class__.__name__} precisa definir "
             f"'app_label_required' ou 'permission_required'."
         )
+
+    def get_permission_required(self):
+        # Evita ImproperlyConfigured quando a view não define permission_required
+        return super().get_permission_required() if self.permission_required else ()
 
     def handle_no_permission(self):
         """
@@ -845,24 +863,9 @@ class SolicitacaoFilialGuardMixin:
     redirect_url_name = 'suprimentos:solicitacao_list'
 
     def dispatch(self, request, *args, **kwargs):
-        # import local evita import circular (suprimentos importa core)
-        from suprimentos.views import SolicitacaoForaDaFilialError
         try:
             return super().dispatch(request, *args, **kwargs)
-        except SolicitacaoForaDaFilialError as exc:
-            sol = exc.solicitacao
-            filial_correta = getattr(
-                getattr(sol, 'contrato', None), 'filial', None
-            )
-            filial_ativa = getattr(request.user, 'filial_ativa', None)
-
-            messages.warning(
-                request,
-                f'A solicitação <strong>{sol.numero}</strong> pertence à filial '
-                f'<strong>{filial_correta.nome if filial_correta else "—"}</strong>, '
-                f'mas sua filial ativa é '
-                f'<strong>{filial_ativa.nome if filial_ativa else "—"}</strong>. '
-                f'Troque de filial na barra superior para acessá-la.',
-                extra_tags='safe',
-            )
+        except ForaDaFilialError:
+            messages.warning(request, "Este registro pertence a outra filial. "
+                                      "Troque de filial na barra superior.")
             return redirect(self.redirect_url_name)
