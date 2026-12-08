@@ -266,10 +266,12 @@ class Funcionario(models.Model):
             ("view_botoes", "Pode ver botões"),
             ("exportar_funcionario", "Pode exportar dados de funcionários"),
             ("view_all_funcionario", "Pode ver todos os funcionários da filial"),
+            ('view_detalhe_funcionario', 'Pode ver detalhes do funcionário'),
         ]
 
     def __str__(self):
         return self.nome_completo
+
 
     def get_absolute_url(self):
         return reverse("departamento_pessoal:detalhe_funcionario", kwargs={"pk": self.pk})

@@ -19,7 +19,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from openpyxl.styles import Alignment, Font, NamedStyle, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 from weasyprint import HTML
-
+from core.utils import usuario_ve_todas_filiais
 from django.contrib import messages
 from django.contrib.messages.views import SuccessMessageMixin
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
@@ -27,7 +27,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Max, Min, Q
 from django.db.models.functions import ExtractMonth, ExtractYear
 from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
@@ -35,8 +35,10 @@ from django.views import View
 from django.views.generic import (
     CreateView, DeleteView, DetailView, ListView, TemplateView, UpdateView,
 )
-from django.contrib.auth.mixins import PermissionRequiredMixin
-
+from core.utils import (
+    get_filial_ativa as resolver_filial_ativa,
+    usuario_ve_todas_filiais,
+)
 from core.decorators import app_permission_required
 from core.mixins import (
     AppPermissionMixin, FilialCreateMixin, FuncionarioRequiredMixin,
@@ -51,10 +53,11 @@ from .forms import (
 from .models import Cargo, Cliente, Departamento, Documento, Filial, Funcionario
 from .services.importacao_massa import gerar_planilha_modelo, processar_planilha
 from django_ratelimit.decorators import ratelimit
+from django.http import Http404
 
 
 logger = logging.getLogger(__name__)
-
+_SEM_CACHE = object()
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CONSTANTES DO MÓDULO
@@ -96,53 +99,48 @@ class ImportacaoError(Exception):
 
 class FilialAtivaMixin:
     """
-    Fornece métodos utilitários para obter a filial ativa do usuário.
+    Resolve a filial ativa usando core.utils.get_filial_ativa() (fonte única:
+    sessão validada contra usuarios_permitidos → user.filial_ativa).
 
-    Independente do `ViewFilialScopedMixin` (core), que age no get_queryset().
-    Este mixin oferece métodos auxiliares que podem ser usados em qualquer view.
+    Fallback do módulo DP: filial do vínculo de Funcionario.
+
+    No DPBaseMixin este mixin vem ANTES do ViewFilialScopedMixin no MRO, então
+    este get_filial_ativa() é o que o ViewFilialScopedMixin.get_queryset() usa.
     """
 
-    def get_filial_ativa(self):
-        """Retorna a filial ativa do usuário, validando vínculo real."""
-        user = self.request.user
-        filial_id = self.request.session.get('active_filial_id')
+    def get_filial_ativa(self, request=None):
+        cache = getattr(self, '_filial_ativa_cache', _SEM_CACHE)
+        if cache is not _SEM_CACHE:
+            return cache
 
-        # Superuser pode alternar livremente entre filiais
-        if user.is_superuser and filial_id:
-            try:
-                return Filial.objects.get(pk=filial_id)
-            except Filial.DoesNotExist:
-                pass
+        request = request or self.request
+        user = request.user
+        filial = None
 
-        # Usuário comum: SÓ pode usar active_filial_id se corresponder
-        # à filial do seu próprio registro de Funcionario
-        try:
-            funcionario = Funcionario.objects.select_related('filial').get(usuario=user)
-        except Funcionario.DoesNotExist:
-            return None
+        if user.is_authenticated:
+            filial = resolver_filial_ativa(user, request)
 
-        if filial_id and str(funcionario.filial_id) != str(filial_id):
-            # Sessão manipulada — força a filial real e loga o incidente
-            logger.warning(
-                "Tentativa de troca de filial não autorizada. user=%s session_filial=%s real_filial=%s",
-                user.id, filial_id, funcionario.filial_id,
-            )
-            self.request.session['active_filial_id'] = funcionario.filial_id
+            if filial is None:
+                funcionario = getattr(user, 'funcionario', None)
+                if funcionario is not None:
+                    filial = funcionario.filial
 
-        return funcionario.filial
-
+        self._filial_ativa_cache = filial
+        return filial
 
     def get_filial_ativa_id(self):
         filial = self.get_filial_ativa()
         return filial.id if filial else None
 
     def filter_queryset_by_filial(self, queryset, filial_field='filial'):
+        """Mesma regra do ViewFilialScopedMixin, para models com outro campo FK."""
+        if usuario_ve_todas_filiais(self.request.user):
+            return queryset
         filial = self.get_filial_ativa()
-        if filial:
-            return queryset.filter(**{filial_field: filial})
-        if not self.request.user.is_superuser:
+        if filial is None:
             return queryset.none()
-        return queryset
+        return queryset.filter(**{filial_field: filial})
+
 
 
 class DPVisibilityMixin(FilialAtivaMixin):
@@ -155,22 +153,30 @@ class DPVisibilityMixin(FilialAtivaMixin):
         3. Filtros GET nas views         → busca/filtro do usuário
 
     Regras:
-        - Superuser                                          → tudo
-        - Permissão `view_all_departamento_pessoal`          → tudo da filial
-        - Usuário comum com Funcionario vinculado            → só dados próprios
-        - Usuário sem Funcionario                            → nada
+        - Superuser                                   → tudo
+        - Alguma permissão de `view_all_permissions`  → tudo da filial
+        - Usuário comum com Funcionario vinculado     → só dados próprios
+        - Usuário sem Funcionario                     → nada
+
+    Cada view pode ampliar `view_all_permissions` (ex.: view_all_funcionario).
+    pode_ver_tudo() e apply_visibility() usam SEMPRE a mesma lista.
     """
 
-    def apply_visibility(self, queryset, funcionario_field=None):
+    view_all_permissions = (f'{APP_LABEL}.view_all_departamento_pessoal',)
+
+    def pode_ver_tudo(self):
         user = self.request.user
+        if not user.is_authenticated:
+            return False
+        return user.is_superuser or any(
+            user.has_perm(perm) for perm in self.view_all_permissions
+        )
 
-        if user.is_superuser:
+    def apply_visibility(self, queryset, funcionario_field=None):
+        if self.pode_ver_tudo():
             return queryset
 
-        if user.has_perm(f'{APP_LABEL}.view_all_departamento_pessoal'):
-            return queryset
-
-        funcionario = getattr(user, 'funcionario', None)
+        funcionario = getattr(self.request.user, 'funcionario', None)
         if not funcionario:
             return queryset.none()
 
@@ -183,24 +189,16 @@ class DPVisibilityMixin(FilialAtivaMixin):
         # Models auxiliares (Departamento, Cargo) → vê todos da filial
         return queryset
 
-    def pode_ver_tudo(self):
-        user = self.request.user
-        return (
-            user.is_superuser
-            or user.has_perm(f'{APP_LABEL}.view_all_departamento_pessoal')
-        )
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # MIXIN BASE — TODAS AS CBVs DO MÓDULO
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class DPBaseMixin(
-    FuncionarioRequiredMixin,
-    AppPermissionMixin,
-    DPVisibilityMixin,
-    ViewFilialScopedMixin,
-    PermissionRequiredMixin,
+    FuncionarioRequiredMixin,   # 1. autenticação + vínculo com Funcionario
+    AppPermissionMixin,         # 2. permissão do app + permission_required
+    DPVisibilityMixin,          # 3. visibilidade + filial ativa
+    ViewFilialScopedMixin,      # 4. filtra o queryset pela filial
 ):
     """
     Mixin base para CBVs do Departamento Pessoal.
@@ -594,16 +592,32 @@ def baixar_relatorio_erros(request):
 # ═══════════════════════════════════════════════════════════════════════════════
 # CRUD — FUNCIONÁRIOS
 # ═══════════════════════════════════════════════════════════════════════════════
+
 class FuncionarioListView(DPBaseMixin, ListView):
-    permission_required = f'{APP_LABEL}.view_funcionario', f'{APP_LABEL}.view_all_funcionario'
+    permission_required = f'{APP_LABEL}.view_funcionario'
+    view_all_permissions = (
+        f'{APP_LABEL}.view_all_departamento_pessoal',
+        f'{APP_LABEL}.view_all_funcionario',
+    )
     model = Funcionario
     template_name = 'departamento_pessoal/lista_funcionarios.html'
     context_object_name = 'funcionarios'
     paginate_by = 15
 
+    def has_permission(self):
+        """Basta UMA permissão de visualização (a tupla antiga exigia todas)."""
+        user = self.request.user
+        if not user.is_authenticated:
+            return False
+        return (
+            user.is_superuser
+            or user.has_perm(f'{APP_LABEL}.view_funcionario')
+            or self.pode_ver_tudo()
+        )
+
     def dispatch(self, request, *args, **kwargs):
-        """Bloqueia acesso se usuário não tem vínculo de funcionário."""
-        if not request.user.is_superuser:
+        """Bloqueia quem não tem vínculo de funcionário e não vê tudo."""
+        if request.user.is_authenticated and not self.pode_ver_tudo():
             try:
                 _ = request.user.funcionario
             except ObjectDoesNotExist:
@@ -616,20 +630,21 @@ class FuncionarioListView(DPBaseMixin, ListView):
                 }, status=403)
         return super().dispatch(request, *args, **kwargs)
 
+    def _base_queryset(self):
+        """Camada 1 (filial) + Camada 2 (visibilidade). Fonte única da view."""
+        queryset = super().get_queryset()       # filial (ViewFilialScopedMixin)
+        return self.apply_visibility(queryset)  # perfil
+
     def get_queryset(self):
-        queryset = super().get_queryset().select_related(
+        queryset = self._base_queryset().select_related(
             'cargo', 'departamento', 'cliente'
         ).order_by('nome_completo')
-
-        queryset = self.apply_visibility(queryset)
-        queryset = self._aplicar_filtros(queryset)
-        return queryset
+        return self._aplicar_filtros(queryset)
 
     def _aplicar_filtros(self, queryset):
-        """Aplica filtros de busca geral + filtros específicos (nome, contrato, cargo)."""
+        """Busca geral + filtros específicos (nome, contrato, cargo)."""
         params = self.request.GET
 
-        # 🔎 Busca geral
         query = params.get('q', '').strip()
         if query:
             queryset = queryset.filter(
@@ -639,41 +654,37 @@ class FuncionarioListView(DPBaseMixin, ListView):
                 Q(cliente__contrato__icontains=query)
             )
 
-        # Filtro específico por Nome
         nome = params.get('nome', '').strip()
         if nome:
             queryset = queryset.filter(nome_completo__icontains=nome)
 
-        # Filtro específico por Contrato (cliente.contrato)
         contrato = params.get('contrato', '').strip()
         if contrato:
             queryset = queryset.filter(cliente__contrato=contrato)
 
-        # Filtro específico por Cargo
         cargo_id = params.get('cargo', '').strip()
-        if cargo_id:
-            queryset = queryset.filter(cargo_id=cargo_id)
+        if cargo_id.isdigit():
+            queryset = queryset.filter(cargo_id=int(cargo_id))
 
         return queryset
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['filial_ativa'] = self.get_filial_ativa()
+        context['can_view_all'] = self.pode_ver_tudo()
         context['current_q'] = self.request.GET.get('q', '')
 
-        # Valores atuais dos filtros
         context['filtro_nome'] = self.request.GET.get('nome', '')
         context['filtro_contrato'] = self.request.GET.get('contrato', '')
         context['filtro_cargo'] = self.request.GET.get('cargo', '')
 
-        # Opções para os selects — escopadas pela mesma visibilidade da listagem
-        base_qs = self.apply_visibility(Funcionario.objects.all())
+        # Opções dos selects: mesma filial + mesma visibilidade da listagem
+        base_qs = self._base_queryset()
 
         context['cargos_disponiveis'] = Cargo.objects.filter(
             id__in=base_qs.values_list('cargo_id', flat=True)
         ).order_by('nome')
 
-        # Contratos únicos direto de cliente.contrato (sem depender de Parceiro)
         context['contratos_disponiveis'] = (
             base_qs.exclude(cliente__contrato__isnull=True)
             .exclude(cliente__contrato='')
@@ -682,7 +693,6 @@ class FuncionarioListView(DPBaseMixin, ListView):
             .order_by('cliente__contrato')
         )
 
-        # Preserva querystring atual (sem 'page') para uso na paginação
         qs_params = self.request.GET.copy()
         qs_params.pop('page', None)
         context['query_string'] = qs_params.urlencode()
@@ -709,10 +719,17 @@ class FuncionarioCreateView(DPBaseMixin, FilialCreateMixin, CreateView):
 
 
 class FuncionarioDetailView(DPBaseMixin, DetailView):
-    permission_required = f'{APP_LABEL}.view_funcionario'
+    permission_required = f'{APP_LABEL}.view_detalhe_funcionario' 
     model = Funcionario
     template_name = 'departamento_pessoal/detalhe_funcionario.html'
     context_object_name = 'funcionario'
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return super().get(request, *args, **kwargs)
+        except Http404:
+            messages.warning(request, 'Você não tem permissão para ver os detalhes deste funcionário.')
+            return redirect('departamento_pessoal:lista_funcionarios')
 
     def get_queryset(self):
         qs = super().get_queryset().select_related('usuario', 'cargo', 'departamento')
