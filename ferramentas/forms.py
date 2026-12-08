@@ -3,12 +3,32 @@
 
 from django import forms
 from django.db import transaction
-
+from .validators import validar_assinatura
 from .models import (
     Ferramenta, Movimentacao, MalaFerramentas,
     TermoDeResponsabilidade, ItemTermo
 )
 from departamento_pessoal.models import Funcionario
+from django.utils import timezone
+
+
+class AssinaturaFormMixin(forms.Form):
+    """Recebe a assinatura do canvas e valida no servidor."""
+    assinatura_base64 = forms.CharField(required=False, widget=forms.HiddenInput)
+    permite_remoto = False  # True só na retirada
+
+    def clean(self):
+        cleaned = super().clean()
+        remoto = self.permite_remoto and self.data.get('modo_assinatura') == 'remoto'
+        cleaned['assinatura_remota'] = remoto
+        cleaned['assinatura_png'] = None
+        if not remoto:
+            try:
+                cleaned['assinatura_png'] = validar_assinatura(cleaned.get('assinatura_base64', ''))
+            except forms.ValidationError as e:
+                self.add_error(None, e)  # aparece no alerta de non_field_errors
+        return cleaned
+
 
 # =============================================================================
 # FORMULÁRIOS DE ITENS (sem alterações)
@@ -129,28 +149,27 @@ class MalaFerramentasForm(forms.ModelForm):
 # FORMULÁRIOS DE MOVIMENTAÇÃO
 # =============================================================================
 
-class MovimentacaoForm(forms.ModelForm):
-    """
-    Formulário de retirada (Movimentacao).
+class MovimentacaoForm(AssinaturaFormMixin, forms.ModelForm):
+    """Retirada. A assinatura é validada pelo AssinaturaFormMixin."""
+    permite_remoto = True
 
-    REMOVIDO: campo `assinatura_base64` (era HiddenInput duplicado).
-       A assinatura agora é 100% responsabilidade da view, que chama
-       `AssinaturaMovimentacao.salvar_assinatura()` (via core.AssinavelMixin)
-       — incluindo validação de formato/tamanho e registro de IP.
-       O form só precisa dos campos "de negócio" da movimentação.
-    """
+    funcionario = forms.ModelChoiceField(
+        queryset=Funcionario.objects.none(),
+        label='Retirado por',
+        widget=forms.Select(attrs={'class': 'form-select'}),
+    )
 
     class Meta:
         model = Movimentacao
-        fields = ['retirado_por', 'data_devolucao_prevista', 'condicoes_retirada']
+        fields = ['data_devolucao_prevista', 'condicoes_retirada']
         widgets = {
-            'retirado_por': forms.Select(attrs={'class': 'form-select'}),
             'data_devolucao_prevista': forms.DateTimeInput(
-                attrs={'type': 'datetime-local', 'class': 'form-control'}
+                attrs={'type': 'datetime-local', 'class': 'form-control'},
+                format='%Y-%m-%dT%H:%M',
             ),
             'condicoes_retirada': forms.Textarea(attrs={
                 'class': 'form-control', 'rows': 3,
-                'placeholder': 'Descreva o estado do item (arranhões, funcionamento, etc.)'
+                'placeholder': 'Descreva o estado do item (arranhões, funcionamento, etc.)',
             }),
         }
 
@@ -160,61 +179,48 @@ class MovimentacaoForm(forms.ModelForm):
         self.request = kwargs.pop('request', None)
         super().__init__(*args, **kwargs)
 
-        if self.request:
-            from usuario.models import Usuario
+        filial = getattr(self.request.user, 'filial_ativa', None) if self.request else None
+        if filial:
+            self.fields['funcionario'].queryset = (
+                Funcionario.objects.filter(filial=filial, status='ATIVO')
+                .order_by('nome_completo')
+            )
 
-            filial_ativa = self.request.user.filial_ativa
-            if filial_ativa:
-                self.fields['retirado_por'].queryset = (
-                    Usuario.objects.filter(
-                        filiais_permitidas=filial_ativa,
-                        is_active=True
-                    ).order_by('first_name', 'last_name')
-                )
+    def clean_data_devolucao_prevista(self):
+        data = self.cleaned_data.get('data_devolucao_prevista')
+        if data and data <= timezone.now():
+            raise forms.ValidationError("A devolução prevista deve ser no futuro.")
+        return data
 
     def clean(self):
-        cleaned_data = super().clean()
-        if not self.ferramenta and not self.mala:
-            raise forms.ValidationError("Movimentação sem item associado.")
-        if self.ferramenta and self.mala:
-            raise forms.ValidationError(
-                "Movimentação não pode ser de ferramenta e mala simultaneamente."
-            )
-        # Checagem antecipada de concorrência (a constraint do banco é a garantia final)
-        from .models import Movimentacao
-        item_field = 'ferramenta' if self.ferramenta else 'mala'
-        item_obj = self.ferramenta or self.mala
-        ja_ativa = Movimentacao.objects.filter(
-            **{item_field: item_obj}, data_devolucao__isnull=True
-        ).exists()
-        if ja_ativa:
-            raise forms.ValidationError(
-                "Este item já possui uma retirada ativa. Atualize a página."
-            )
-        return cleaned_data
+        cleaned = super().clean()  # passa pelo AssinaturaFormMixin
+        if bool(self.ferramenta) == bool(self.mala):
+            raise forms.ValidationError("A movimentação deve ter exatamente um item (ferramenta ou mala).")
+        campo = 'ferramenta' if self.ferramenta else 'mala'
+        if Movimentacao.objects.filter(**{campo: self.ferramenta or self.mala},
+                                       data_devolucao__isnull=True).exists():
+            raise forms.ValidationError("Este item já possui uma retirada ativa. Atualize a página.")
+        return cleaned
 
     def save(self, commit=True):
         instance = super().save(commit=False)
-        if self.ferramenta:
-            instance.ferramenta = self.ferramenta
-        if self.mala:
-            instance.mala = self.mala
+        instance.ferramenta, instance.mala = self.ferramenta, self.mala
+        instance.funcionario = self.cleaned_data['funcionario']
         if commit:
             instance.save()
         return instance
 
-class DevolucaoForm(forms.ModelForm):
-   
+
+class DevolucaoForm(AssinaturaFormMixin, forms.ModelForm):
     class Meta:
         model = Movimentacao
         fields = ['condicoes_devolucao']
         widgets = {
             'condicoes_devolucao': forms.Textarea(attrs={
                 'class': 'form-control', 'rows': 3,
-                'placeholder': 'Descreva como o item foi devolvido. Aponte qualquer dano ou problema.'
+                'placeholder': 'Descreva como o item foi devolvido. Aponte qualquer dano ou problema.',
             }),
         }
-
 
 # =============================================================================
 # FORMULÁRIOS UTILITÁRIOS (reforçado — ver seção de segurança anterior)
@@ -262,7 +268,7 @@ class UploadFileForm(forms.Form):
 # FORMULÁRIO DO TERMO DE RESPONSABILIDADE
 # =============================================================================
 
-class TermoResponsabilidadeForm(forms.ModelForm):
+class TermoResponsabilidadeForm(AssinaturaFormMixin, forms.ModelForm):
     """
     ❌ REMOVIDO: `assinatura_base64`.
     A assinatura local (modo_assinatura == 'local') é lida diretamente
@@ -271,6 +277,16 @@ class TermoResponsabilidadeForm(forms.ModelForm):
 
     O modo remoto usa `TokenAssinaturaRemota.gerar()` — também fora do form.
     """
+    ferramentas_selecionadas = forms.ModelMultipleChoiceField(
+        queryset=Ferramenta.objects.none(), required=False,
+        widget=forms.CheckboxSelectMultiple, label="Ferramentas",
+    )
+    malas_selecionadas = forms.ModelMultipleChoiceField(
+        queryset=MalaFerramentas.objects.none(), required=False,
+        widget=forms.CheckboxSelectMultiple, label="Malas",
+    )
+
+    permite_remoto = True
     class Meta:
         model = TermoDeResponsabilidade
         fields = ['contrato', 'responsavel', 'separado_por', 'data_emissao', 'tipo_uso']
