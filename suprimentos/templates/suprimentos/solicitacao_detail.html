@@ -5,29 +5,29 @@
 
 {# ───────────────────────── CABEÇALHO ───────────────────────── #}
 <div class="sup-page-head">
-  <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
-    <div>
-      <h2 class="sup-page-title mb-1">
-        <i class="bi bi-clipboard-check me-2"></i>Solicitação {{ solicitacao.numero }}
-      </h2>
-      <small class="opacity-75">
-        Origem: Pedido {{ solicitacao.pedido.numero }}<br>{{ solicitacao.pedido.contrato }}
-      </small>
-    </div>
-
-    <div div class="sup-page-actions">
-      <span class="badge bg-light text-dark badge-status fs-6">
-        {{ solicitacao.get_status_display }}
-      </span>
-    </div>
-  </div>
-
-  {# ───── Navegação entre etapas ───── #}
-  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3 pt-3 border-top border-light border-opacity-25">
-    <div class="d-flex gap-2 flex-wrap">
-      <a href="{{ solicitacao.pedido.get_absolute_url }}" class="btn btn-light btn-sm">
+    <h2 class="sup-page-title mb-1">
+      <i class="bi bi-clipboard-check me-2"></i>Solicitação {{ solicitacao.numero }}
+    </h2>
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+      <span class="badge bg-light text-dark badge-status fs-6"> {{ solicitacao.get_status_display }}</span>
+      <a href="{{ solicitacao.pedido.get_absolute_url }}" class="btn btn-outline-secundary fw-semibold">
         <i class="bi bi-arrow-left-circle"></i> Voltar ao Pedido
       </a>
+      <a href="{% url 'suprimentos:dashboard' %}" class="btn btn-outline-secundary fw-semibold">
+          <i class="bi bi-speedometer me-2"></i> Painel
+      </a>
+    </div>
+</div>
+  <small class="opacity-75">
+        Origem: Pedido {{ solicitacao.pedido.numero }}<br>{{ solicitacao.pedido.contrato }}
+  </small>
+  <small class="opacity-75"> {{ solicitacao.pedido.contrato }}</small>
+<hr>
+
+{# ───── Navegação entre etapas ───── #}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3 pt-3 border-top border-light border-opacity-25">
+    <div class="d-flex gap-2 flex-wrap">
+
       {% if nav_cotacao %}
         <a href="{% url 'suprimentos:solicitacao_detalhe' solicitacao.pk %}"
            class="btn btn-light btn-sm">

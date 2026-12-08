@@ -167,6 +167,7 @@ class UnidadeMedida(models.TextChoices):
 class TipoObra(models.TextChoices):
     CM = "CM", "Contrato de Manutenção"
     CR = "CR", "Contrato de Reforma"
+    SE = "SE", "Serviços"
     VE = "VE", "Venda"
 
 
