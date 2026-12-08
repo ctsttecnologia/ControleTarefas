@@ -1,6 +1,8 @@
 
 # usuario/cards.py
 
+import copy
+
 """
 Definição centralizada dos cards do dashboard do usuário.
 `permission` do card aceita str ou lista (basta UMA para liberar).
@@ -99,7 +101,12 @@ ALL_CARDS = [
     {
         'id': 'veiculos',
         'title': 'Veículos',
-        'permission': ['automovel.view_carro', 'automovel.view_carro_agendamento'],
+        'permission': [
+            'automovel.view_carro',
+            'automovel.view_carro_agendamento',
+            'automovel.view_carro_manutencao',
+            'automovel.view_relatorio',
+        ],
         'icon': 'images/carro.gif',
         'links': [
             {'url': 'automovel:carro_list', 'text': 'Frota', 'permission': 'automovel.view_carro', 'title': 'Frota de Veículos'},
@@ -177,10 +184,43 @@ def card_perms(card):
 
 
 def all_declared_perms():
-    """Todas as permissões citadas (para validação)."""
     perms = set()
     for c in ALL_CARDS:
         perms.update(card_perms(c))
-        perms.update(l['permission'] for l in c['links'] if l.get('permission'))
+        for l in c['links']:
+            perms.update(link_perms(l))
     return perms
 
+
+def link_perms(link):
+    """Normaliza a permissão do link para lista (vazia = livre)."""
+    p = link.get('permission') or []
+    return [p] if isinstance(p, str) else list(p)
+
+
+def _has_any(user, perms):
+    """True se não houver restrição ou se o usuário tiver ao menos UMA."""
+    return not perms or any(user.has_perm(p) for p in perms)
+
+
+def get_allowed_cards(user):
+    """
+    Retorna cópias dos cards visíveis para o usuário, apenas com os links permitidos.
+    Card sem nenhum link permitido é ocultado.
+    """
+    if not user.is_authenticated:
+        return []
+
+    allowed = []
+    for card in ALL_CARDS:
+        if not _has_any(user, card_perms(card)):
+            continue
+
+        links = [l for l in card['links'] if _has_any(user, link_perms(l))]
+        if not links:
+            continue
+
+        c = copy.copy(card)          # não altera ALL_CARDS (global)
+        c['links'] = links
+        allowed.append(c)
+    return allowed

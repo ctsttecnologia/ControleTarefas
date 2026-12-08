@@ -10,7 +10,7 @@ import logging
 
 from django.contrib import messages
 from django.contrib.auth.forms import SetPasswordForm
-from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import (
     LoginView, LogoutView, PasswordChangeView,
     PasswordResetView, PasswordResetDoneView,
@@ -44,6 +44,7 @@ from usuario.mixins import (
 )
 from usuario.models import Filial, Group, GroupCardPermissions, Usuario
 from usuario.services.excel_export import gerar_excel_usuarios
+
 
 
 # Logger de auditoria
@@ -223,28 +224,25 @@ class ProfileView(LoginRequiredMixin, DetailView):
         for card in ALL_CARDS:
             if not self._user_can_see_card(user, card, allowed_ids):
                 continue
-            links = [
-                l for l in card['links']
-                if self._user_can_see_link(user, l, card['id'], allowed_ids)
-            ]
+            links = [l for l in card['links'] if self._user_can_see_link(user, l)]
             if links:
                 visible.append({**card, 'links': links})
         return visible
-
 
     def _user_can_see_card(self, user, card, allowed_ids):
         if self._is_full_access(user) or card['id'] in allowed_ids:
             return True
         return any(user.has_perm(p) for p in card_perms(card))
 
-    def _user_can_see_link(self, user, link, card_id, allowed_ids):
-        perm = link.get('permission')
-        if self._is_full_access(user) or not perm:
+    def _user_can_see_link(self, user, link):
+        """O link exige a permissão dele (str ou lista, basta UMA)."""
+        if self._is_full_access(user):
             return True
-        # Ações de escrita exigem a permissão real
-        if perm.split('.')[-1].startswith(('add_', 'change_', 'delete_')):
-            return user.has_perm(perm)
-        return user.has_perm(perm) or card_id in allowed_ids
+        perm = link.get('permission')
+        if not perm:
+            return True
+        perms = [perm] if isinstance(perm, str) else perm
+        return any(user.has_perm(p) for p in perms)
 
     def _get_allowed_card_ids(self, user):
         if self._is_full_access(user):

@@ -16,7 +16,6 @@
 
 {% block body_class %}profile-page-background{% endblock %}
 
-
 {% block content %}
 <div id="particles-js"></div>
 
@@ -43,11 +42,16 @@
                             {% endif %}
                         {% endfor %}
                     </div>
-                    <!-- Adicionando o ícone do card -->
                     <div class="card-icon-wrapper">
                         <img src="{% static card.icon %}" class="card-icon" alt="Ícone de {{ card.title }}" title="{{ card.title }}">
                     </div>
                 </div>
+            </div>
+        </div>
+        {% empty %}
+        <div class="col-12">
+            <div class="alert alert-info text-center">
+                Você ainda não possui acesso a nenhum módulo. Contate o administrador.
             </div>
         </div>
         {% endfor %}
@@ -55,8 +59,9 @@
 </div>
 {% endblock %}
 
+
 {% block extra_js %}
-<script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/particles.js@2.0.0/particles.min.js"></script>
 
 <script>
