@@ -427,7 +427,7 @@ def download_modelo_view(request):
 @app_permission_required(_APP)
 def importacao_massa_view(request):
     """Upload e processamento da planilha de clientes."""
-    if not filial('cliente.add_cliente'):
+    if not request.user.has_perm('cliente.add_cliente'):
         messages.error(
             request,
             "Você não tem permissão para importar clientes em massa."

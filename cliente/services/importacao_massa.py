@@ -596,11 +596,7 @@ def processar_planilha(arquivo, filial):
     return resultado
 
 
-
-# ============================================================================
-# VALIDAÇÕES
-# ============================================================================
-
+# VALIDAÇÕES ====================================
 
 def _validar_cliente(dados):
     """Valida campos do cliente e retorna lista de erros."""
@@ -656,11 +652,12 @@ def _validar_cliente(dados):
     unidade = dados.get("unidade")
     if unidade is not None and str(unidade).strip() != "":
         try:
-            val = int(float(str(unidade)))
-            if val < 0:
-                erros.append("Unidade deve ser um número positivo.")
+            val = int(float(str(unidade).strip()))
+            if val < 1:
+                erros.append("Unidade deve ser um número inteiro positivo (mín. 1).")
         except (ValueError, TypeError):
             erros.append(f"Unidade deve ser um número inteiro. Valor: '{unidade}'.")
+
 
     # E-mail
     email = dados.get("email")
@@ -669,9 +666,6 @@ def _validar_cliente(dados):
         if not re.match(r"[^@]+@[^@]+\.[^@]+", email_str):
             erros.append(f"E-mail inválido: '{email_str}'.")
             
-    if val < 1:
-       erros.append("Unidade deve ser um número inteiro positivo (mín. 1).")
-
     return erros
 
 
