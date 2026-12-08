@@ -1,58 +1,56 @@
-<!-- ferramentas/partials/signature_pad_js.html -->
-<script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"
+        integrity="sha384-dPowQo9uxJU703klzvnG+vzLHQDNmO/zREXw6BhCMupB54CE70wj6SWOGVPySK3s"
+        crossorigin="anonymous"></script>
 <script>
-document.addEventListener('DOMContentLoaded', function () {
+(function () {
     const canvas = document.getElementById('signature-pad');
-    const clearButton = document.getElementById('clear-signature');
-
-    if (!canvas || !clearButton) return;
+    const input = document.getElementById('id_assinatura_base64');
+    if (!canvas || !input) return;
 
     const form = canvas.closest('form');
-    const signatureDataInput = form
-        ? form.querySelector('[name="assinatura_base64"]')
-        : null;
+    const MAX_LEN = 2000000;
+    const pad = new SignaturePad(canvas, { backgroundColor: 'rgb(255, 255, 255)' });
+    let lastWidth = 0;
 
-    if (!form || !signatureDataInput) {
-        console.error("Formulário ou campo 'assinatura_base64' não encontrado.");
-        return;
-    }
-
-    const signaturePad = new SignaturePad(canvas, {
-        backgroundColor: 'rgb(255, 255, 255)'
-    });
-
-    function resizeCanvas() {
+    function resize(force) {
+        if (!canvas.offsetWidth || (!force && canvas.offsetWidth === lastWidth)) return;
+        lastWidth = canvas.offsetWidth;
+        const data = pad.toData();
         const ratio = Math.max(window.devicePixelRatio || 1, 1);
         canvas.width = canvas.offsetWidth * ratio;
         canvas.height = canvas.offsetHeight * ratio;
-        canvas.getContext("2d").scale(ratio, ratio);
-        signaturePad.clear();
+        canvas.getContext('2d').scale(ratio, ratio);
+        pad.clear();
+        pad.fromData(data);
     }
 
-    window.addEventListener("resize", resizeCanvas);
-    resizeCanvas();
+    window.addEventListener('resize', () => resize(false));
+    resize(true);
+    window.signaturePadResize = () => resize(true);
 
-    form.addEventListener('submit', function (event) {
-        const modoRemoto = form.querySelector('input[name="modo_assinatura"]:checked');
-        const isRemoto = modoRemoto && modoRemoto.value === 'remoto';
+    document.getElementById('clear-signature')?.addEventListener('click', () => pad.clear());
 
-        if (isRemoto) {
-            // Assinatura será feita depois, via link. Não valida nem preenche.
+    form?.addEventListener('submit', function (e) {
+        const modo = form.querySelector('input[name="modo_assinatura"]:checked');
+        if (modo && modo.value !== 'local') {
+            input.value = '';
             return;
         }
-
-        if (signaturePad.isEmpty()) {
-            alert("Por favor, forneça uma assinatura para continuar.");
-            event.preventDefault();
-        } else {
-            signatureDataInput.value = signaturePad.toDataURL('image/png');
+        if (pad.isEmpty()) {
+            e.preventDefault();
+            alert('A assinatura do responsável é obrigatória.');
+            return;
         }
+        const dataUrl = pad.toDataURL('image/png');
+        if (dataUrl.length > MAX_LEN) {
+            e.preventDefault();
+            alert('A assinatura ficou muito complexa. Simplifique o traço.');
+            return;
+        }
+        input.value = dataUrl;
     });
 
-    clearButton.addEventListener('click', function () {
-        signaturePad.clear();
-    });
-});
+    window.signaturePad = pad;
+})();
 </script>
-
 

@@ -1,3 +1,4 @@
+
 <!-- ferramentas/termo_responsabilidade_form.html -->
 {% extends 'ferramentas/ferramentas_base.html' %}
 {% load static widget_tweaks %}
@@ -9,7 +10,7 @@
 {% endblock %}
 
 {% block ferramentas_actions %}
-    <a href="{% url 'ferramentas:termoderesponsabilidade_list' %}" class="btn btn-outline-secondary">
+    <a href="{% url 'ferramentas:termoderesponsabilidade_list' %}" class="btn btn-light fw-semibold">
         <i class="bi bi-arrow-left me-1"></i>Voltar à Lista
     </a>
 {% endblock %}
@@ -21,89 +22,48 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css"
       integrity="sha384-IrMr0LFnIMa9H6HhC5VVqVuWNEIwspnRLKQc0SUyPj4Cy4s02DiWDZEoJOo5WNK6"
       crossorigin="anonymous" />
-
 <style>
     .signature-pad-wrapper {
-        position: relative;
-        width: 100%;
-        height: 200px;
-        border: 2px dashed var(--bs-border-color);
-        border-radius: 0.5rem;
-        background: #fff;
-        cursor: crosshair;
+        position: relative; width: 100%; height: 200px;
+        border: 2px dashed var(--bs-border-color); border-radius: 0.5rem;
+        background: #fff; cursor: crosshair; touch-action: none;
     }
     .signature-pad-wrapper canvas {
-        position: absolute;
-        left: 0; top: 0;
-        width: 100%; height: 100%;
-        border-radius: 0.5rem;
+        position: absolute; left: 0; top: 0;
+        width: 100%; height: 100%; border-radius: 0.5rem;
     }
     .step-badge {
         width: 28px; height: 28px;
         display: inline-flex; align-items: center; justify-content: center;
-        border-radius: 50%;
-        font-weight: 700; font-size: 0.8rem;
+        border-radius: 50%; font-weight: 700; font-size: 0.8rem;
     }
-    .select2-container--bootstrap-5 .select2-selection {
-        min-height: 38px;
-    }
+    .select2-container--bootstrap-5 .select2-selection { min-height: 38px; }
     .modo-assinatura-card {
-        border: 1px solid var(--bs-border-color);
-        border-radius: 0.5rem;
-        padding: 1rem;
-        cursor: pointer;
-        transition: all 0.2s;
-        height: 100%;
-        background-color: var(--surface-elevated);
-        color: var(--bs-body-color);
+        border: 1px solid var(--bs-border-color); border-radius: 0.5rem;
+        padding: 1rem; cursor: pointer; transition: all 0.2s; height: 100%;
+        background-color: var(--surface-elevated); color: var(--bs-body-color);
     }
-    .modo-assinatura-card:hover {
-        border-color: var(--bs-primary);
-        background-color: var(--surface-hover);
-    }
-    .modo-assinatura-card.active {
-        border-color: var(--bs-primary);
-        background-color: rgba(var(--bs-primary-rgb), 0.08);
-    }
-    .modo-assinatura-card input[type="radio"] {
-        display: none;
-    }
-    /* ===== Select2 — Dark Mode Fix ===== */
+    .modo-assinatura-card:hover { border-color: var(--bs-primary); background-color: var(--surface-hover); }
+    .modo-assinatura-card.active { border-color: var(--bs-primary); background-color: rgba(var(--bs-primary-rgb), 0.08); }
+    .modo-assinatura-card input[type="radio"] { display: none; }
+
+    /* Select2 — Dark Mode */
     [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-selection,
-    [data-bs-theme="dark"] .select2-dropdown {
+    [data-bs-theme="dark"] .select2-dropdown,
+    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-results__option,
+    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-search__field {
         background-color: var(--surface-elevated) !important;
         color: var(--bs-body-color) !important;
         border-color: var(--bs-border-color) !important;
     }
-
-    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-selection__choice {
+    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-selection__choice,
+    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-results__option--highlighted {
         background-color: var(--bs-primary) !important;
         color: #fff !important;
         border-color: var(--bs-primary) !important;
     }
-
-    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-selection__choice__remove {
-        color: #fff !important;
-    }
-
-    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-results__option {
-        background-color: var(--surface-elevated) !important;
-        color: var(--bs-body-color) !important;
-    }
-
-    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-results__option--highlighted {
-        background-color: var(--bs-primary) !important;
-        color: #fff !important;
-    }
-
-    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-search__field {
-        background-color: var(--surface-elevated) !important;
-        color: var(--bs-body-color) !important;
-    }
-
-    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-selection__placeholder {
-        color: var(--bs-secondary-color) !important;
-    }
+    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-selection__choice__remove { color: #fff !important; }
+    [data-bs-theme="dark"] .select2-container--bootstrap-5 .select2-selection__placeholder { color: var(--bs-secondary-color) !important; }
 </style>
 {% endblock %}
 
@@ -118,80 +78,48 @@
     </div>
     {% endif %}
 
-    <!-- ================================================================
-       SEÇÃO 1: INFORMAÇÕES GERAIS
-       ================================================================ -->
+    <!-- 1. Informações Gerais -->
     <div class="card shadow-sm mb-4">
         <div class="card-header py-3">
-            <h6 class="mb-0 fw-bold">
-                <span class="step-badge bg-primary text-white me-2">1</span>
-                Informações Gerais
-            </h6>
+            <h6 class="mb-0 fw-bold"><span class="step-badge bg-primary text-white me-2">1</span>Informações Gerais</h6>
         </div>
         <div class="card-body">
             <div class="row g-3">
                 <div class="col-md-6">
-                    <label for="{{ form.contrato.id_for_label }}" class="form-label">
-                        Contrato <span class="text-danger">*</span>
-                    </label>
+                    <label for="{{ form.contrato.id_for_label }}" class="form-label">Contrato <span class="text-danger">*</span></label>
                     {% render_field form.contrato class="form-control" maxlength="50" placeholder="Ex: CETEST-2026/001" %}
-                    {% for e in form.contrato.errors %}
-                        <div class="invalid-feedback d-block">{{ e }}</div>
-                    {% endfor %}
+                    {% for e in form.contrato.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
                 </div>
                 <div class="col-md-6">
-                    <label for="{{ form.data_emissao.id_for_label }}" class="form-label">
-                        Data de Emissão <span class="text-danger">*</span>
-                    </label>
+                    <label for="{{ form.data_emissao.id_for_label }}" class="form-label">Data de Emissão <span class="text-danger">*</span></label>
                     {% render_field form.data_emissao class="form-control" %}
-                    {% for e in form.data_emissao.errors %}
-                        <div class="invalid-feedback d-block">{{ e }}</div>
-                    {% endfor %}
+                    {% for e in form.data_emissao.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
                 </div>
                 <div class="col-md-6">
-                    <label for="{{ form.responsavel.id_for_label }}" class="form-label">
-                        Responsável (Funcionário) <span class="text-danger">*</span>
-                    </label>
+                    <label for="{{ form.responsavel.id_for_label }}" class="form-label">Responsável (Funcionário) <span class="text-danger">*</span></label>
                     {% render_field form.responsavel class="form-select" %}
-                    {% for e in form.responsavel.errors %}
-                        <div class="invalid-feedback d-block">{{ e }}</div>
-                    {% endfor %}
+                    {% for e in form.responsavel.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
                 </div>
                 <div class="col-md-6">
-                    <label for="{{ form.separado_por.id_for_label }}" class="form-label">
-                        Separado por (Coordenador)
-                    </label>
+                    <label for="{{ form.separado_por.id_for_label }}" class="form-label">Separado por (Coordenador)</label>
                     {% render_field form.separado_por class="form-select" %}
-                    {% for e in form.separado_por.errors %}
-                        <div class="invalid-feedback d-block">{{ e }}</div>
-                    {% endfor %}
+                    {% for e in form.separado_por.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- ================================================================
-       SEÇÃO 2: SELEÇÃO DE ITENS
-       ================================================================ -->
+    <!-- 2. Seleção de Itens -->
     <div class="card shadow-sm mb-4">
         <div class="card-header py-3">
-            <h6 class="mb-0 fw-bold">
-                <span class="step-badge bg-primary text-white me-2">2</span>
-                Seleção de Itens
-            </h6>
+            <h6 class="mb-0 fw-bold"><span class="step-badge bg-primary text-white me-2">2</span>Seleção de Itens</h6>
         </div>
         <div class="card-body">
             <div class="mb-4">
-                <label for="{{ form.tipo_uso.id_for_label }}" class="form-label fw-bold">
-                    Tipo de Uso <span class="text-danger">*</span>
-                </label>
+                <label for="{{ form.tipo_uso.id_for_label }}" class="form-label fw-bold">Tipo de Uso <span class="text-danger">*</span></label>
                 {% render_field form.tipo_uso class="form-select" %}
-                {% for e in form.tipo_uso.errors %}
-                    <div class="invalid-feedback d-block">{{ e }}</div>
-                {% endfor %}
-                <small class="form-text text-muted">
-                    Selecione o tipo para exibir os itens disponíveis.
-                </small>
+                {% for e in form.tipo_uso.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+                <small class="form-text text-muted">Selecione o tipo para exibir os itens disponíveis.</small>
             </div>
 
             <div id="ferramentas_container" class="item-container" style="display:none;">
@@ -199,47 +127,29 @@
                     <i class="bi bi-tools me-1"></i>{{ form.ferramentas_selecionadas.label }}
                 </label>
                 {% render_field form.ferramentas_selecionadas class="form-select" data-placeholder="Digite para buscar uma ferramenta..." %}
-                <small class="form-text text-muted">
-                    Selecione uma ou mais ferramentas disponíveis.
-                </small>
+                {% for e in form.ferramentas_selecionadas.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+                <small class="form-text text-muted">Selecione uma ou mais ferramentas disponíveis.</small>
             </div>
 
-            {# 🆕 JSON com metadados extras para enriquecer o Select2 #}
-            <script id="ferramentas-meta" type="application/json">
-                {
-                {% for f in context_ferramentas_completo %}
-                    "{{ f.pk }}": {
-                        "localizacao": "{{ f.localizacao_padrao|escapejs }}",
-                        "patrimonio": "{{ f.patrimonio|default:''|escapejs }}"
-                    }{% if not forloop.last %},{% endif %}
-                {% endfor %}
-                }
-            </script>
+            {{ ferramentas_meta|json_script:"ferramentas-meta" }}
 
             <div id="malas_container" class="item-container" style="display:none;">
                 <label for="{{ form.malas_selecionadas.id_for_label }}" class="form-label fw-bold">
                     <i class="bi bi-box-seam me-1"></i>{{ form.malas_selecionadas.label }}
                 </label>
                 {% render_field form.malas_selecionadas class="form-select" data-placeholder="Digite para buscar uma mala ou kit..." %}
-                <small class="form-text text-muted">
-                    Selecione uma ou mais malas/kits disponíveis.
-                </small>
+                {% for e in form.malas_selecionadas.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+                <small class="form-text text-muted">Selecione uma ou mais malas/kits disponíveis.</small>
             </div>
         </div>
     </div>
 
-    <!-- ================================================================
-       SEÇÃO 3: ASSINATURA
-       ================================================================ -->
+    <!-- 3. Assinatura -->
     <div class="card shadow-sm mb-4">
         <div class="card-header py-3">
-            <h6 class="mb-0 fw-bold">
-                <span class="step-badge bg-primary text-white me-2">3</span>
-                Assinatura do Responsável
-            </h6>
+            <h6 class="mb-0 fw-bold"><span class="step-badge bg-primary text-white me-2">3</span>Assinatura do Responsável</h6>
         </div>
         <div class="card-body">
-
             <div class="row g-3 mb-4">
                 <div class="col-md-6">
                     <label class="modo-assinatura-card active d-block" id="label_modo_local">
@@ -269,8 +179,7 @@
 
             <div id="assinatura_local_block">
                 <p class="text-muted small mb-3">
-                    <i class="bi bi-info-circle me-1"></i>
-                    O responsável deve assinar abaixo para confirmar o recebimento dos itens.
+                    <i class="bi bi-info-circle me-1"></i>O responsável deve assinar abaixo para confirmar o recebimento dos itens.
                 </p>
                 <div class="signature-pad-wrapper" id="sig-wrapper">
                     <canvas id="signature-pad"></canvas>
@@ -297,19 +206,13 @@
         </div>
     </div>
 
-    <!-- ================================================================
-       BOTÃO DE SUBMISSÃO
-       ================================================================ -->
+    <!-- Submit -->
     <div class="card shadow-sm mb-4">
         <div class="card-body py-4">
-            <div class="d-flex justify-content-between align-items-center">
-                <small class="text-muted">
-                    <span class="text-danger">*</span> Campos obrigatórios
-                </small>
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <small class="text-muted"><span class="text-danger">*</span> Campos obrigatórios</small>
                 <div class="d-flex gap-2">
-                    <a href="{% url 'ferramentas:termoderesponsabilidade_list' %}" class="btn btn-outline-secondary px-4">
-                        Cancelar
-                    </a>
+                    <a href="{% url 'ferramentas:termoderesponsabilidade_list' %}" class="btn btn-outline-secondary px-4">Cancelar</a>
                     {% if perms.ferramentas.add_termoderesponsabilidade or user.is_superuser %}
                     <button type="submit" class="btn btn-success btn-lg px-5" id="btnSubmitTermo">
                         <i class="bi bi-check-circle me-2"></i>Confirmar e Gerar Termo
@@ -333,86 +236,79 @@
         integrity="sha384-dPowQo9uxJU703klzvnG+vzLHQDNmO/zREXw6BhCMupB54CE70wj6SWOGVPySK3s"
         crossorigin="anonymous"></script>
 <script>
-jQuery(function($) {
+jQuery(function ($) {
 
-    // ===================================================================
-    // METADADOS EXTRAS — Localização/Patrimônio das Ferramentas
-    // ===================================================================
+    // ---------- Metadados (escapados via json_script) ----------
     let ferramentasMeta = {};
     try {
-        ferramentasMeta = JSON.parse(document.getElementById('ferramentas-meta')?.textContent || '{}');
+        ferramentasMeta = JSON.parse(document.getElementById('ferramentas-meta')?.textContent || '{}') || {};
     } catch (e) {
-        console.warn('Não foi possível carregar metadados de ferramentas.', e);
+        console.warn('Metadados de ferramentas indisponíveis.', e);
     }
 
+    // Monta o DOM com .text() para evitar XSS
     function formatFerramentaResult(item) {
-        if (!item.id) return item.text; // placeholder/loading
-
+        if (!item.id) return item.text;
         const meta = ferramentasMeta[item.id];
         if (!meta) return item.text;
 
-        return $(
-            `<div>
-                <div class="fw-semibold">${item.text}</div>
-                <small class="text-muted">
-                    <i class="bi bi-geo-alt"></i> ${meta.localizacao || 'Sem localização'}
-                    ${meta.patrimonio ? ' • Pat: ' + meta.patrimonio : ''}
-                </small>
-            </div>`
-        );
+        const $wrap = $('<div>');
+        $('<div class="fw-semibold">').text(item.text).appendTo($wrap);
+        const info = (meta.localizacao || 'Sem localização') +
+                     (meta.patrimonio ? ' • Pat: ' + meta.patrimonio : '');
+        $('<small class="text-muted">').text(info).appendTo($wrap);
+        return $wrap;
     }
 
-    // ===================================================================
-    // SIGNATURE PAD
-    // ===================================================================
+    // ---------- Signature Pad ----------
     const canvas = document.getElementById('signature-pad');
-    const clearBtn = document.getElementById('clear-signature');
     const sigInput = document.getElementById('id_assinatura_base64');
-    const MAX_SIGNATURE_LENGTH = 2000000; // ~2MB em base64 (segurança / anti-abuso)
+    const MAX_SIGNATURE_LENGTH = 2000000;
     let signaturePad = null;
+    let lastWidth = 0;
+
+    function resizeCanvas() {
+        if (!signaturePad || !canvas.offsetWidth || canvas.offsetWidth === lastWidth) return;
+        lastWidth = canvas.offsetWidth;
+        const data = signaturePad.toData();
+        const ratio = Math.max(window.devicePixelRatio || 1, 1);
+        canvas.width = canvas.offsetWidth * ratio;
+        canvas.height = canvas.offsetHeight * ratio;
+        canvas.getContext('2d').scale(ratio, ratio);
+        signaturePad.clear();
+        signaturePad.fromData(data);
+    }
 
     if (canvas) {
         signaturePad = new SignaturePad(canvas, { backgroundColor: 'rgb(255, 255, 255)' });
-
-        function resizeCanvas() {
-            const ratio = Math.max(window.devicePixelRatio || 1, 1);
-            canvas.width = canvas.offsetWidth * ratio;
-            canvas.height = canvas.offsetHeight * ratio;
-            canvas.getContext("2d").scale(ratio, ratio);
-            signaturePad.clear();
-        }
-
-        window.addEventListener("resize", resizeCanvas);
+        window.addEventListener('resize', resizeCanvas);
         resizeCanvas();
-
-        clearBtn.addEventListener('click', function() { signaturePad.clear(); });
+        document.getElementById('clear-signature').addEventListener('click', function () {
+            signaturePad.clear();
+        });
     }
 
-    // ===================================================================
-    // SELECT2 — Inicialização
-    // ===================================================================
+    // ---------- Select2 ----------
     function initSelect2(selector, isFerramenta) {
         $(selector).select2({
-            theme: "bootstrap-5",
+            theme: 'bootstrap-5',
             width: '100%',
             closeOnSelect: false,
-            templateResult: isFerramenta ? formatFerramentaResult : undefined,   // 🆕 renderização enriquecida
+            templateResult: isFerramenta ? formatFerramentaResult : undefined,
             language: {
-                noResults: function() { return "Nenhum item encontrado."; },
-                searching: function() { return "Buscando..."; }
+                noResults: function () { return 'Nenhum item encontrado.'; },
+                searching: function () { return 'Buscando...'; }
             }
         });
     }
 
     $('#id_responsavel, #id_separado_por').select2({
-        theme: "bootstrap-5",
+        theme: 'bootstrap-5',
         width: '100%',
-        language: { noResults: function() { return "Nenhum funcionário encontrado."; } }
+        language: { noResults: function () { return 'Nenhum funcionário encontrado.'; } }
     });
 
-    // ===================================================================
-    // TOGGLE: Mostra Ferramentas ou Malas conforme tipo_uso
-    // ===================================================================
+    // ---------- Toggle tipo de uso ----------
     const tipoUsoSelect = $('#id_tipo_uso');
     const ferramentasContainer = $('#ferramentas_container');
     const malasContainer = $('#malas_container');
@@ -424,7 +320,7 @@ jQuery(function($) {
         if (tipo === 'FER') {
             ferramentasContainer.show();
             if (!ferramentasContainer.data('s2-init')) {
-                initSelect2('#id_ferramentas_selecionadas', true);   // 🔧 true = template rico
+                initSelect2('#id_ferramentas_selecionadas', true);
                 ferramentasContainer.data('s2-init', true);
             }
         } else if (tipo === 'MAL') {
@@ -439,22 +335,21 @@ jQuery(function($) {
     tipoUsoSelect.on('change', toggleContainers);
     toggleContainers();
 
-    // ===================================================================
-    // TOGGLE: Modo de Assinatura (Local x Remoto)
-    // ===================================================================
+    // ---------- Toggle modo de assinatura ----------
     const localBlock = $('#assinatura_local_block');
     const remotoBlock = $('#assinatura_remoto_block');
     const labelLocal = $('#label_modo_local');
     const labelRemoto = $('#label_modo_remoto');
 
-    $('input[name="modo_assinatura"]').on('change', function() {
+    $('input[name="modo_assinatura"]').on('change', function () {
         const modo = $('input[name="modo_assinatura"]:checked').val();
-
         if (modo === 'local') {
             localBlock.show();
             remotoBlock.hide();
             labelLocal.addClass('active');
             labelRemoto.removeClass('active');
+            lastWidth = 0;
+            resizeCanvas();
         } else {
             localBlock.hide();
             remotoBlock.show();
@@ -464,66 +359,51 @@ jQuery(function($) {
         }
     });
 
-    // ===================================================================
-    // SUBMIT — Validação e montagem do JSON
-    // ===================================================================
-    $('#termoForm').on('submit', function(event) {
+    // ---------- Submit ----------
+    $('#termoForm').on('submit', function (event) {
+        const modo = $('input[name="modo_assinatura"]:checked').val();
 
-        const modoAssinatura = $('input[name="modo_assinatura"]:checked').val();
-
-        // 1. Validar/preencher assinatura apenas no modo local
-        if (modoAssinatura === 'local') {
-            if (signaturePad && signaturePad.isEmpty()) {
+        if (modo === 'local') {
+            if (!signaturePad || signaturePad.isEmpty()) {
                 alert("A assinatura do responsável é obrigatória no modo 'Assinar agora'.");
                 event.preventDefault();
                 return false;
             }
-            if (signaturePad && sigInput) {
-                const dataUrl = signaturePad.toDataURL('image/png');
-                if (dataUrl.length > MAX_SIGNATURE_LENGTH) {
-                    alert("A assinatura ficou muito complexa. Simplifique o traço e tente novamente.");
-                    event.preventDefault();
-                    return false;
-                }
-                sigInput.value = dataUrl;
+            const dataUrl = signaturePad.toDataURL('image/png');
+            if (dataUrl.length > MAX_SIGNATURE_LENGTH) {
+                alert('A assinatura ficou muito complexa. Simplifique o traço e tente novamente.');
+                event.preventDefault();
+                return false;
             }
+            sigInput.value = dataUrl;
         } else {
             sigInput.value = '';
         }
 
-        // 2. Montar JSON dos itens selecionados
         const tipo = tipoUsoSelect.val();
-        let selectedOptions = [];
-
-        if (tipo === 'FER') {
-            selectedOptions = $('#id_ferramentas_selecionadas').select2('data');
-        } else if (tipo === 'MAL') {
-            selectedOptions = $('#id_malas_selecionadas').select2('data');
+        let selected = [];
+        if (tipo === 'FER' && ferramentasContainer.data('s2-init')) {
+            selected = $('#id_ferramentas_selecionadas').select2('data');
+        } else if (tipo === 'MAL' && malasContainer.data('s2-init')) {
+            selected = $('#id_malas_selecionadas').select2('data');
         }
 
-        if (!selectedOptions || selectedOptions.length === 0) {
-            alert("Selecione pelo menos um item para o termo.");
+        if (!selected || selected.length === 0) {
+            alert('Selecione pelo menos um item para o termo.');
             event.preventDefault();
             return false;
         }
 
-        const itens = selectedOptions.map(function(opt) {
-            return {
-                pk: opt.id,
-                item: opt.text.trim(),
-                quantidade: 1,
-                unidade: 'pç'
-            };
+        // Só PK, quantidade e unidade; o nome do item vem do banco no backend
+        const itens = selected.map(function (opt) {
+            return { pk: opt.id, quantidade: 1, unidade: 'pç' };
         });
-
         $('#itens_termo_json').val(JSON.stringify(itens));
 
-        // Evita duplo clique/duplo submit
         $('#btnSubmitTermo').prop('disabled', true)
             .html('<i class="bi bi-hourglass-split me-2"></i>Salvando...');
     });
 });
 </script>
 {% endblock %}
-
 

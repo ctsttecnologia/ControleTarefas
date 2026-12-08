@@ -8,23 +8,6 @@
     <i class="bi bi-speedometer2 me-2"></i> Painel de Ferramentas
 {% endblock %}
 
-{% block ferramentas_actions %}
-    {% if perms.ferramentas.view_ferramenta or user.is_superuser %}
-    <a href="{% url 'ferramentas:ferramenta_list' %}" class="btn btn-light fw-semibold">
-        <i class="bi bi-tools me-1"></i> Ferramentas
-    </a>
-    {% endif %}
-    {% if perms.ferramentas.view_malaferramentas or user.is_superuser %}
-    <a href="{% url 'ferramentas:mala_list' %}" class="btn btn-light fw-semibold">
-        <i class="bi bi-box-seam me-1"></i> Malas
-    </a>
-    {% endif %}
-    {% if perms.ferramentas.view_termoderesponsabilidade or user.is_superuser %}
-    <a href="{% url 'ferramentas:termoderesponsabilidade_list' %}" class="btn btn-light fw-semibold">
-        <i class="bi bi-file-text me-1"></i> Termos
-    </a>
-    {% endif %}
-{% endblock %}
 
 {% block ferramentas_content %}
 
@@ -47,6 +30,7 @@
                         &bull;
                         <i class="bi bi-box-seam"></i> {{ status_total.total_malas }}
                     </div>
+                    
                 </div>
             </div>
         </div>
@@ -89,6 +73,10 @@
                         &bull;
                         <i class="bi bi-box-seam"></i> {{ status_malas.em_uso_count|default:0 }}
                     </div>
+                    {% if total_atrasadas %}
+                    <span class="badge bg-danger mt-1"><i class="bi bi-exclamation-triangle me-1"></i>{{ total_atrasadas }} atrasada{{ total_atrasadas|pluralize }}</span>
+                    {% endif %}
+
                 </div>
             </div>
         </div>
@@ -105,13 +93,7 @@
                     <div class="text-uppercase text-muted small fw-bold" style="font-size: 0.7rem; letter-spacing: 0.5px;">
                         Em Manutenção
                     </div>
-                    {% if total_atrasadas > 0 %}
-                    <div class="mt-1">
-                        <span class="badge bg-danger">
-                            <i class="bi bi-exclamation-triangle me-1"></i>{{ total_atrasadas }} atraso{{ total_atrasadas|pluralize:"s" }}
-                        </span>
-                    </div>
-                    {% endif %}
+                    <i class="bi bi-tools"></i> {{ status_ferramentas.em_manutencao_count|default:0 }}
                 </div>
             </div>
         </div>
@@ -127,10 +109,8 @@
                     <i class="bi bi-pie-chart me-2 text-primary"></i>{{ ferramentas_chart_data.title }}
                 </h6>
             </div>
-            <div class="card-body" style="min-height: 280px;">
-                <div style="position: relative; height: 250px; width: 100%;">
-                    <canvas id="ferramentasChart"></canvas>
-                </div>
+            <div class="card-body">
+                <div class="chart-box"><canvas id="ferramentasChart"></canvas></div>   {# e id="malasChart" no outro #}
             </div>
         </div>
     </div>
@@ -141,10 +121,8 @@
                     <i class="bi bi-bar-chart me-2 text-primary"></i>{{ malas_chart_data.title }}
                 </h6>
             </div>
-            <div class="card-body" style="min-height: 280px;">
-                <div style="position: relative; height: 250px; width: 100%;">
-                    <canvas id="malasChart"></canvas>
-                </div>
+            <div class="card-body">
+                <div class="chart-box"><canvas id="malasChart"></canvas></div>
             </div>
         </div>
     </div>
@@ -168,7 +146,8 @@
                         <div class="text-truncate me-2">
                             <strong class="small">{{ mov.ferramenta.nome }}</strong>
                             <small class="d-block text-muted">
-                                <i class="bi bi-person"></i> {{ mov.retirado_por.get_username }}
+                                <i class="bi bi-person"></i> {% firstof mov.funcionario mov.retirado_por.get_full_name mov.retirado_por.username %}
+
                             </small>
                         </div>
                         {% if mov.esta_atrasada %}
@@ -203,7 +182,8 @@
                         <div class="text-truncate me-2">
                             <strong class="small">{{ mov.mala.nome }}</strong>
                             <small class="d-block text-muted">
-                                <i class="bi bi-person"></i> {{ mov.retirado_por.get_username }}
+                                <i class="bi bi-person"></i> {% firstof mov.funcionario mov.retirado_por.get_full_name mov.retirado_por.username %}
+
                             </small>
                         </div>
                         {% if mov.esta_atrasada %}
@@ -271,96 +251,56 @@
 {% endblock %}
 
 {% block ferramentas_extra_js %}
+<style>
+.chart-box { position: relative; height: 250px; }
+.chart-empty { position: absolute; inset: 0; display: flex; flex-direction: column;
+               align-items: center; justify-content: center; color: var(--bs-secondary-color); }
+</style>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
-document.addEventListener('DOMContentLoaded', function () {
+document.addEventListener('DOMContentLoaded', () => {
+    const read = id => { const el = document.getElementById(id); return el ? JSON.parse(el.textContent) : { labels: [], data: [] }; };
+    const charts = [
+        { id: 'ferramentasChart', data: read('ferramentas-chart-data'), colors: ['#22c55e', '#eab308', '#06b6d4'] },
+        { id: 'malasChart',       data: read('malas-chart-data'),       colors: ['#22c55e', '#eab308'] },
+    ];
 
-    const ferramentasDataEl = document.getElementById('ferramentas-chart-data');
-    const malasDataEl = document.getElementById('malas-chart-data');
+    function render() {
+        const dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
+        const txt = dark ? '#e2e8f0' : '#333';
+        charts.forEach(c => {
+            const canvas = document.getElementById(c.id);
+            if (!canvas) return;
+            c.instance?.destroy();
 
-    const ferramentasData = ferramentasDataEl ? JSON.parse(ferramentasDataEl.textContent) : { labels: [], data: [] };
-    const malasData = malasDataEl ? JSON.parse(malasDataEl.textContent) : { labels: [], data: [] };
-
-    function getThemeColors() {
-        const isDark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
-        return {
-            isDark,
-            legend: isDark ? '#cbd5e1' : '#4a5568',
-            tooltipBg: isDark ? '#252840' : '#fff',
-            tooltipText: isDark ? '#e2e8f0' : '#333',
-            tooltipBorder: isDark ? 'rgba(255,255,255,0.1)' : '#dee2e6',
-            border: isDark ? '#1e2130' : '#fff',
-            emptyText: isDark ? 'rgba(255,255,255,0.4)' : '#adb5bd',
-        };
-    }
-
-    function buildOptions(theme) {
-        return {
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    display: true,
-                    position: 'right',
-                    labels: {
-                        padding: 16,
-                        boxWidth: 14,
-                        color: theme.legend,
-                        font: { size: 12, family: "'Inter', sans-serif" }
-                    }
-                },
-                tooltip: {
-                    backgroundColor: theme.tooltipBg,
-                    bodyColor: theme.tooltipText,
-                    titleColor: theme.tooltipText,
-                    borderColor: theme.tooltipBorder,
-                    borderWidth: 1,
-                    padding: 12,
-                    displayColors: true,
-                    boxPadding: 4,
-                },
-            },
-            cutout: '72%',
-        };
-    }
-
-    function createChart(canvasId, chartData, colors) {
-        const ctx = document.getElementById(canvasId);
-        if (!ctx) return;
-
-        const theme = getThemeColors();
-        const hasData = chartData.data.some(d => d > 0);
-
-        if (hasData) {
-            new Chart(ctx, {
+            if (!(c.data.data || []).some(v => v > 0)) {
+                canvas.hidden = true;
+                if (!canvas.parentElement.querySelector('.chart-empty')) {
+                    canvas.insertAdjacentHTML('afterend',
+                        '<div class="chart-empty"><i class="bi bi-inbox fs-1 mb-2"></i><small>Sem dados para exibir</small></div>');
+                }
+                return;
+            }
+            c.instance = new Chart(canvas, {
                 type: 'doughnut',
-                data: {
-                    labels: chartData.labels,
-                    datasets: [{
-                        data: chartData.data,
-                        backgroundColor: colors,
-                        borderWidth: 2,
-                        borderColor: theme.border,
-                        hoverOffset: 8,
-                    }],
-                },
-                options: buildOptions(theme)
+                data: { labels: c.data.labels, datasets: [{
+                    data: c.data.data, backgroundColor: c.colors,
+                    borderWidth: 2, borderColor: dark ? '#1e2130' : '#fff', hoverOffset: 8
+                }]},
+                options: {
+                    maintainAspectRatio: false, cutout: '72%',
+                    plugins: {
+                        legend: { position: 'right', labels: { padding: 16, boxWidth: 14, color: dark ? '#cbd5e1' : '#4a5568' } },
+                        tooltip: { backgroundColor: dark ? '#252840' : '#fff', titleColor: txt, bodyColor: txt,
+                                   borderColor: dark ? 'rgba(255,255,255,.1)' : '#dee2e6', borderWidth: 1, padding: 12 }
+                    }
+                }
             });
-        } else {
-            const c = ctx.getContext('2d');
-            c.font = "14px 'Inter', sans-serif";
-            c.textAlign = 'center';
-            c.textBaseline = 'middle';
-            c.fillStyle = theme.emptyText;
-            c.fillText('Sem dados para exibir', ctx.canvas.width / 2, ctx.canvas.height / 2);
-        }
+        });
     }
 
-    createChart('ferramentasChart', ferramentasData, ['#22c55e', '#eab308', '#06b6d4']);
-    createChart('malasChart', malasData, ['#22c55e', '#eab308']);
-
-    document.addEventListener('themeChanged', function () {
-        location.reload();
-    });
+    render();
+    document.addEventListener('themeChanged', render);
 });
 </script>
 {% endblock %}

@@ -5,68 +5,48 @@
 {% block ferramentas_page_title %}Devolução: {{ item.nome }}{% endblock %}
 {% block ferramentas_title %}<i class="bi bi-box-arrow-in-left me-2"></i>Devolução{% endblock %}
 
-{% block ferramentas_actions %}
-    <a href="{{ item.get_absolute_url }}" class="btn btn-outline-secondary">
-        <i class="bi bi-arrow-left me-1"></i>Cancelar
-    </a>
-{% endblock %}
-
-{% block ferramentas_extra_css %}
-<style>
-    .signature-pad-container {
-        position: relative; width: 100%; height: 200px;
-        border: 2px dashed #dee2e6; border-radius: 0.5rem; background: #fff; overflow: hidden;
-    }
-    .signature-pad-container canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
-</style>
-{% endblock %}
+{% block ferramentas_extra_css %}{% include 'ferramentas/partials/_signature_css.html' %}{% endblock %}
 
 {% block ferramentas_content %}
-<div class="row justify-content-center px-2 px-md-3">
+{% with m=movimentacao itens=item.itens.all %}
+<div class="row justify-content-center">
     <div class="col-lg-8 col-xl-7">
-        <div class="card shadow-sm mx-1 my-2">
+        <div class="card shadow-sm">
             <div class="card-header py-3">
                 <h5 class="mb-1">{{ item.nome }}</h5>
                 <small class="text-muted">
-                    Retirado por <strong>{{ movimentacao.retirado_por.get_full_name|default:movimentacao.retirado_por.username }}</strong>
-                    em {{ movimentacao.data_retirada|date:"d/m/Y H:i" }}
+                    Retirado por <strong>{% firstof m.funcionario m.retirado_por.get_full_name m.retirado_por.username %}</strong>
+                    em {{ m.data_retirada|date:"d/m/Y H:i" }}
+                    {% if m.esta_atrasada %}<span class="badge bg-danger ms-1">{{ m.dias_atraso }}d atraso</span>{% endif %}
                 </small>
             </div>
             <div class="card-body p-4">
-
-                {% if item.itens.all %}
+                {% if itens %}
                 <div class="alert alert-warning small">
-                    <strong><i class="bi bi-exclamation-triangle me-1"></i>Confira os itens da mala antes de aceitar a devolução:</strong>
+                    <strong><i class="bi bi-exclamation-triangle me-1"></i>Confira os itens da mala:</strong>
                     <ul class="mb-0 mt-2">
-                        {% for sub_item in item.itens.all %}
-                        <li>{{ sub_item.nome }} <span class="text-muted">({{ sub_item.codigo_identificacao }})</span></li>
-                        {% empty %}
-                        <li class="text-muted">Nenhum item cadastrado nesta mala.</li>
-                        {% endfor %}
+                        {% for s in itens %}<li>{{ s.nome }} <span class="text-muted">({{ s.codigo_identificacao }})</span></li>{% endfor %}
                     </ul>
                 </div>
                 {% endif %}
 
-                <form method="post" novalidate>
+                <form method="post" novalidate class="js-submit-once">
                     {% csrf_token %}
-
                     {% if form.non_field_errors %}
-                    <div class="alert alert-danger">
-                        {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
-                    </div>
+                    <div class="alert alert-danger">{% for e in form.non_field_errors %}<div>{{ e }}</div>{% endfor %}</div>
                     {% endif %}
 
                     <div class="mb-3">
-                        <label class="form-label fw-bold">Condições na Devolução</label>
+                        <label for="{{ form.condicoes_devolucao.id_for_label }}" class="form-label fw-bold">
+                            Condições na Devolução{% if form.condicoes_devolucao.field.required %} <span class="text-danger">*</span>{% endif %}
+                        </label>
                         {% render_field form.condicoes_devolucao class="form-control" rows="3" %}
                         {% for e in form.condicoes_devolucao.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-bold">Assinatura (quem recebe de volta):</label>
-                        <div class="signature-pad-container">
-                            <canvas id="signature-pad"></canvas>
-                        </div>
+                        <label class="form-label fw-bold">Assinatura de quem recebe</label>
+                        <div class="signature-pad-container"><canvas id="signature-pad"></canvas></div>
                         <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="clear-signature">
                             <i class="bi bi-eraser me-1"></i>Limpar
                         </button>
@@ -76,19 +56,19 @@
                     <hr class="my-4">
                     <div class="d-flex justify-content-end gap-2">
                         <a href="{{ item.get_absolute_url }}" class="btn btn-outline-secondary">Cancelar</a>
-                        <button type="submit" class="btn btn-warning px-4">
-                            <i class="bi bi-check-lg me-1"></i>Confirmar Devolução
-                        </button>
+                        <button type="submit" class="btn btn-warning px-4"><i class="bi bi-check-lg me-1"></i>Confirmar Devolução</button>
                     </div>
                 </form>
             </div>
         </div>
     </div>
 </div>
+{% endwith %}
 {% endblock %}
 
 {% block ferramentas_extra_js %}
-    {% include 'ferramentas/partials/signature_pad_js.html' %}
+{% include 'ferramentas/partials/signature_pad_js.html' %}
+{% include 'ferramentas/partials/_submit_once.html' %}
 {% endblock %}
 
 

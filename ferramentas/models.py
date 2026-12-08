@@ -130,6 +130,9 @@ class MalaFerramentas(QRCodeMixin):
         permissions = [
             ("retirar_mala", "Pode realizar retirada de mala"),
             ("devolver_mala", "Pode realizar devolução de mala"),
+            ("gerenciar_malas", "Pode gerenciar malas de ferramentas"),
+            ("download_malas_qr", "Pode baixar QR Code das malas"),
+            ("imprimir_malas_qr", "Pode imprimir QR Codes das malas"),
         ]
 
     def __str__(self):
@@ -268,6 +271,7 @@ class Ferramenta(QRCodeMixin):
         permissions = [
             ("retirar_ferramenta", "Pode realizar retirada de ferramenta"),
             ("devolver_ferramenta", "Pode realizar devolução de ferramenta"),
+            ("importar_ferramenta", "Pode importar ferramentas via planilha"),
         ]
         
     def __str__(self):
@@ -428,13 +432,20 @@ class Movimentacao(models.Model):
 
     funcionario = models.ForeignKey(
         "departamento_pessoal.Funcionario", on_delete=models.PROTECT,
-        null=True, blank=True,  # tornar obrigatório após migrar dados
-        related_name="movimentacoes_ferramentas", verbose_name="Funcionário Responsável",
+        editable=False,
+        related_name="movimentacoes_ferramentas", 
+        verbose_name="Funcionário Responsável",
     )
-    retirado_por = models.ForeignKey(  # usuário que REGISTROU
+    retirado_por = models.ForeignKey(  # usuário que retirou o item
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
-        related_name="ferramentas_retiradas", verbose_name="Registrado por",
+        related_name="ferramentas_retiradas", verbose_name="Retirado por",
     )
+    registrado_por = models.ForeignKey(  # usuário que registrou no sistema
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        related_name="movimentacoes_registradas", verbose_name="Registrado por",
+        null=True, blank=True, editable=False,
+    )
+
     chave_ativa = models.CharField(max_length=30, null=True, blank=True,
                                    unique=True, editable=False)
     

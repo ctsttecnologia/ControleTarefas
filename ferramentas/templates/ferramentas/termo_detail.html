@@ -1,5 +1,7 @@
+
 <!-- ferramentas/termo_detail.html -->
 {% extends 'ferramentas/ferramentas_base.html' %}
+{% load secure_url ferramentas_tags %}
 
 {% block ferramentas_page_title %}Termo - {{ termo.pk }}{% endblock %}
 
@@ -8,9 +10,11 @@
 {% endblock %}
 
 {% block ferramentas_actions %}
+    {% if perms.ferramentas.view_termoderesponsabilidade or user.is_superuser %}
     <a href="{% url 'ferramentas:termoderesponsabilidade_list' %}" class="btn btn-light fw-semibold">
         <i class="bi bi-arrow-left me-1"></i>Lista
     </a>
+    {% endif %}
     {% if perms.ferramentas.download_termo_pdf or user.is_superuser %}
     <a href="{% url 'ferramentas:termo_pdf_download' pk=termo.pk %}" class="btn btn-light fw-semibold">
         <i class="bi bi-file-pdf me-1"></i>Baixar PDF
@@ -31,11 +35,9 @@
 
 {% block ferramentas_content %}
 <div class="row g-4">
-
-    <!-- ============ COLUNA ESQUERDA ============ -->
     <div class="col-12 col-lg-5">
 
-        <!-- Informações do Termo -->
+        <!-- Informações -->
         <div class="card shadow-sm mb-4">
             <div class="card-header fw-bold">
                 <i class="bi bi-info-circle me-2"></i>Informações
@@ -92,7 +94,8 @@
             </div>
             <div class="card-body text-center">
                 {% if termo.assinatura_imagem %}
-                    <img src="{{ termo.assinatura_imagem.url }}" alt="Assinatura"
+                    {% secure_url termo "assinatura_imagem" as sig_url %}
+                    <img src="{{ sig_url }}" alt="Assinatura"
                          class="img-fluid border rounded p-2 bg-adaptive" style="max-width: 350px;">
                     <p class="text-muted small mt-2 mb-0">
                         Assinado em {{ termo.data_assinatura|date:"d/m/Y H:i" }}
@@ -101,7 +104,7 @@
                             {% if perms.ferramentas.view_ip_completo or user.is_superuser %}
                                 {{ termo.ip_assinatura }}
                             {% else %}
-                                {{ termo.ip_assinatura|slice:":7" }}.xxx
+                                {{ termo.ip_assinatura|mascarar_ip }}
                             {% endif %}
                         {% endif %}
                     </p>
@@ -111,7 +114,7 @@
             </div>
         </div>
 
-        <!-- Envio de Link para Assinatura Remota -->
+        <!-- Link de assinatura remota -->
         {% if not termo.data_assinatura and termo.status == 'ativo' %}
             {% if perms.ferramentas.enviar_link_assinatura or user.is_superuser %}
             <div class="card shadow-sm">
@@ -127,7 +130,7 @@
                     <div class="input-group mb-3">
                         <input type="text" class="form-control form-control-sm" id="linkAssinatura"
                                value="{{ link_assinatura }}" readonly>
-                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Copiar"
                                 onclick="navigator.clipboard.writeText(document.getElementById('linkAssinatura').value)">
                             <i class="bi bi-clipboard"></i>
                         </button>
@@ -144,7 +147,7 @@
                         <div class="input-group">
                             <input type="email" name="email" class="form-control form-control-sm"
                                    placeholder="E-mail do responsável"
-                                   value="{{ termo.responsavel.email|default:'' }}" maxlength="254">
+                                   value="{{ termo.responsavel.email|default:'' }}" maxlength="254" required>
                             <button type="submit" class="btn btn-sm btn-primary">
                                 <i class="bi bi-envelope me-1"></i>Enviar
                             </button>
@@ -155,8 +158,8 @@
                         {% csrf_token %}
                         <input type="hidden" name="canal" value="whatsapp">
                         <div class="input-group">
-                            <input type="text" name="telefone" class="form-control form-control-sm"
-                                   placeholder="Ex: 5511999999999" maxlength="15" pattern="[0-9]{10,15}">
+                            <input type="tel" name="telefone" class="form-control form-control-sm"
+                                   placeholder="Ex: 5511999999999" maxlength="15" pattern="[0-9]{10,15}" required>
                             <button type="submit" class="btn btn-sm btn-success">
                                 <i class="bi bi-whatsapp me-1"></i>Enviar
                             </button>
@@ -173,14 +176,11 @@
         {% endif %}
     </div>
 
-    <!-- ============ COLUNA DIREITA ============ -->
     <div class="col-12 col-lg-7">
-
-        <!-- Itens do Termo -->
         <div class="card shadow-sm">
             <div class="card-header fw-bold d-flex justify-content-between align-items-center">
                 <span><i class="bi bi-list-check me-2"></i>Itens do Termo</span>
-                <span class="badge bg-primary">{{ termo.itens.count }}</span>
+                <span class="badge bg-primary">{{ itens|length }}</span>
             </div>
             <div class="table-responsive">
                 <table class="table table-hover mb-0 align-middle">
@@ -193,7 +193,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for item_termo in termo.itens.all %}
+                        {% for item_termo in itens %}
                         <tr>
                             <td class="ps-3">
                                 {% if item_termo.ferramenta %}
@@ -215,16 +215,14 @@
                             <td class="text-center">{{ item_termo.unidade }}</td>
                         </tr>
                         {% empty %}
-                        <tr>
-                            <td colspan="4" class="text-center text-muted py-3">Nenhum item.</td>
-                        </tr>
+                        <tr><td colspan="4" class="text-center text-muted py-3">Nenhum item.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
         </div>
     </div>
-
 </div>
 {% endblock %}
+
 

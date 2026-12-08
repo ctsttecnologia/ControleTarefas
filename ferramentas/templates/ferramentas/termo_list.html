@@ -2,14 +2,18 @@
 <!-- ferramentas/termo_list.html -->
 {% extends 'ferramentas/ferramentas_base.html' %}
 
+{% block ferramentas_page_title %}Termos de Responsabilidade{% endblock %}
+
 {% block ferramentas_title %}
     <i class="bi bi-file-earmark-text me-2"></i>Termos de Responsabilidade
 {% endblock %}
 
 {% block ferramentas_actions %}
+    {% if perms.ferramentas.view_dashboard or user.is_superuser %}
     <a href="{% url 'ferramentas:dashboard' %}" class="btn btn-light fw-semibold">
         <i class="bi bi-speedometer2"></i> Dashboard
     </a>
+    {% endif %}
     {% if perms.ferramentas.add_termoderesponsabilidade or user.is_superuser %}
     <a href="{% url 'ferramentas:criar_termo_responsabilidade' %}" class="btn btn-light fw-semibold">
         <i class="bi bi-plus-lg"></i> Novo Termo
@@ -17,11 +21,9 @@
     {% endif %}
 {% endblock %}
 
-
 {% block ferramentas_content %}
+{% with qs=query|default:''|urlencode st=status_atual|default:''|urlencode %}
 <div class="card shadow-sm">
-
-    <!-- FILTROS -->
     <div class="card-header p-3">
         <form method="get" class="row g-2 align-items-center">
             <div class="col-lg-4 col-md-6">
@@ -53,7 +55,6 @@
         </form>
     </div>
 
-    <!-- TABELA -->
     <div class="table-responsive">
         <table class="table table-hover mb-0 align-middle">
             <thead class="table-light">
@@ -70,17 +71,12 @@
             <tbody>
                 {% for termo in termos %}
                 <tr>
-                    <td class="ps-3">
-                        <span class="fw-bold text-muted">{{ termo.pk }}</span>
-                    </td>
-
+                    <td class="ps-3"><span class="fw-bold text-muted">{{ termo.pk }}</span></td>
                     <td>
-                        <div class="fw-semibold text-strong">{{ termo.responsavel }}</div>
+                        <div class="fw-semibold text-strong">{{ termo.responsavel.nome_completo }}</div>
                         <small class="text-muted">{{ termo.filial.nome }}</small>
                     </td>
-
                     <td class="small">{{ termo.contrato|truncatechars:30 }}</td>
-
                     <td>
                         {% if termo.tipo_uso == 'FER' %}
                             <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
@@ -92,9 +88,7 @@
                             </span>
                         {% endif %}
                     </td>
-
                     <td class="small">{{ termo.data_emissao|date:"d/m/Y" }}</td>
-
                     <td class="text-center">
                         {% if termo.status == 'ativo' %}
                             <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">
@@ -108,19 +102,16 @@
                             <span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">
                                 <i class="bi bi-x-circle me-1"></i>Estornado
                             </span>
+                        {% elif termo.is_signed %}
+                            <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">
+                                <i class="bi bi-check-circle me-1"></i>Assinado
+                            </span>
                         {% else %}
-                            {% if termo.is_signed %}
-                                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">
-                                    <i class="bi bi-check-circle me-1"></i>Assinado
-                                </span>
-                            {% else %}
-                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
-                                    <i class="bi bi-clock me-1"></i>Pendente
-                                </span>
-                            {% endif %}
+                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
+                                <i class="bi bi-clock me-1"></i>Pendente
+                            </span>
                         {% endif %}
                     </td>
-
                     <td class="text-center">
                         <div class="action-buttons">
                             {% if perms.ferramentas.view_termoderesponsabilidade or user.is_superuser %}
@@ -158,14 +149,13 @@
         </table>
     </div>
 
-    <!-- PAGINAÇÃO -->
     {% if is_paginated %}
     <div class="card-footer">
         <nav aria-label="Paginação">
             <ul class="pagination pagination-sm justify-content-center mb-0">
                 {% if page_obj.has_previous %}
                 <li class="page-item">
-                    <a class="page-link" href="?page={{ page_obj.previous_page_number }}{% if query %}&q={{ query }}{% endif %}{% if status_atual %}&status={{ status_atual }}{% endif %}">
+                    <a class="page-link" href="?page={{ page_obj.previous_page_number }}&q={{ qs }}&status={{ st }}">
                         <i class="bi bi-chevron-left"></i>
                     </a>
                 </li>
@@ -178,14 +168,14 @@
                     <li class="page-item active"><span class="page-link">{{ i }}</span></li>
                     {% elif i > page_obj.number|add:'-3' and i < page_obj.number|add:'3' %}
                     <li class="page-item">
-                        <a class="page-link" href="?page={{ i }}{% if query %}&q={{ query }}{% endif %}{% if status_atual %}&status={{ status_atual }}{% endif %}">{{ i }}</a>
+                        <a class="page-link" href="?page={{ i }}&q={{ qs }}&status={{ st }}">{{ i }}</a>
                     </li>
                     {% endif %}
                 {% endfor %}
 
                 {% if page_obj.has_next %}
                 <li class="page-item">
-                    <a class="page-link" href="?page={{ page_obj.next_page_number }}{% if query %}&q={{ query }}{% endif %}{% if status_atual %}&status={{ status_atual }}{% endif %}">
+                    <a class="page-link" href="?page={{ page_obj.next_page_number }}&q={{ qs }}&status={{ st }}">
                         <i class="bi bi-chevron-right"></i>
                     </a>
                 </li>
@@ -197,6 +187,6 @@
     </div>
     {% endif %}
 </div>
+{% endwith %}
 {% endblock %}
-
 

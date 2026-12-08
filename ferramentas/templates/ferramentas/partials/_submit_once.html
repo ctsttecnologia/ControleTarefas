@@ -1,0 +1,17 @@
+<script>
+document.querySelectorAll('form.js-submit-once').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+        if (e.defaultPrevented) return;          // validação falhou: não trava o botão
+        if (form.dataset.submitted) { e.preventDefault(); return; }
+        form.dataset.submitted = '1';
+        form.querySelectorAll('button[type="submit"]').forEach(function (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Salvando...';
+        });
+    });
+});
+window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form.js-submit-once').forEach(f => delete f.dataset.submitted);
+});
+</script>
+

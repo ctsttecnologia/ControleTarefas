@@ -45,33 +45,33 @@
                     {% if mala.status == 'disponivel' %}
                         <i class="bi bi-check-circle-fill display-4 text-success"></i>
                         <h5 class="mt-2 text-success">Disponível</h5>
+                        {% if perms.ferramentas.retirar_mala or user.is_superuser %}
                         <div class="d-grid mt-3">
-                            {% if perms.ferramentas.retirar_mala or user.is_superuser %}
                             <a href="{% url 'ferramentas:retirar_mala' mala_pk=mala.pk %}" class="btn btn-primary">
                                 <i class="bi bi-box-arrow-right me-2"></i>Realizar Retirada
                             </a>
-                            {% endif %}
                         </div>
+                        {% endif %}
 
                     {% elif mala.status == 'em_uso' %}
                         <i class="bi bi-person-fill-up display-4 text-warning"></i>
                         <h5 class="mt-2 text-warning">Em Uso</h5>
                         {% if movimentacao_ativa %}
                         <p class="text-muted small">
-                            Por <strong>{{ movimentacao_ativa.retirado_por.get_full_name|default:movimentacao_ativa.retirado_por.username }}</strong>
+                            Por <strong>{{ movimentacao_ativa.funcionario.nome_completo }}</strong>
                             {% if movimentacao_ativa.esta_atrasada %}
                             <br><span class="badge bg-danger mt-1">
                                 <i class="bi bi-exclamation-triangle me-1"></i>{{ movimentacao_ativa.dias_atraso }} dia{{ movimentacao_ativa.dias_atraso|pluralize:"s" }} de atraso
                             </span>
                             {% endif %}
                         </p>
+                        {% if perms.ferramentas.devolver_mala or user.is_superuser %}
                         <div class="d-grid">
-                            {% if perms.ferramentas.devolver_mala or user.is_superuser %}
                             <a href="{% url 'ferramentas:devolver_movimentacao' pk=movimentacao_ativa.pk %}" class="btn btn-success">
-                                <i class="bi bi-box-arrow-in-left me-2"></i> Realizar Devolução
+                                <i class="bi bi-box-arrow-in-left me-2"></i>Realizar Devolução
                             </a>
-                            {% endif %}
                         </div>
+                        {% endif %}
                         {% endif %}
 
                     {% elif mala.status == 'em_manutencao' %}
@@ -89,7 +89,7 @@
             <!-- Ficha Técnica -->
             <div class="card shadow-sm mb-4">
                 <div class="card-header fw-bold">
-                    <i class="bi bi-info-circle me-2"></i> Ficha Técnica
+                    <i class="bi bi-info-circle me-2"></i>Ficha Técnica
                 </div>
                 <ul class="list-group list-group-flush small">
                     <li class="list-group-item d-flex justify-content-between">
@@ -106,7 +106,7 @@
                     </li>
                     <li class="list-group-item d-flex justify-content-between">
                         <span class="text-muted">Total de Itens</span>
-                        <span class="badge bg-primary">{{ mala.itens.count }}</span>
+                        <span class="badge bg-primary">{{ total_itens }}</span>
                     </li>
                 </ul>
             </div>
@@ -114,15 +114,15 @@
             <!-- QR Code -->
             <div class="card shadow-sm">
                 <div class="card-header fw-bold">
-                    <i class="bi bi-qr-code me-2"></i> QR Code
+                    <i class="bi bi-qr-code me-2"></i>QR Code
                 </div>
                 <div class="card-body text-center">
                     {% if mala.qr_code %}
                         {% secure_url mala "qr_code" as qr_url %}
                         <img src="{{ qr_url }}" alt="QR Code" class="img-fluid border rounded p-2 bg-white mb-3" style="max-width: 160px;">
                         <div class="d-grid">
-                            <a href="{{ qr_url }}" download="qr-mala-{{ mala.codigo_identificacao }}.png" class="btn btn-outline-primary btn-sm">
-                                <i class="bi bi-download me-1"></i>Baixar
+                            <a href="{{ qr_url }}" target="_blank" rel="noopener" class="btn btn-outline-primary btn-sm">
+                                <i class="bi bi-box-arrow-up-right me-1"></i>Abrir / Baixar
                             </a>
                         </div>
                     {% else %}
@@ -138,7 +138,7 @@
             <div class="card shadow-sm mb-4">
                 <div class="card-header fw-bold d-flex justify-content-between align-items-center">
                     <span><i class="bi bi-tools me-2"></i>Itens na Mala</span>
-                    <span class="badge bg-primary">{{ mala.itens.count }}</span>
+                    <span class="badge bg-primary">{{ total_itens }}</span>
                 </div>
                 <div class="list-group list-group-flush">
                     {% for item in mala.itens.all %}
@@ -171,7 +171,7 @@
                         <thead class="table-light">
                             <tr>
                                 <th>Status</th>
-                                <th>Retirado por</th>
+                                <th>Funcionário</th>
                                 <th>Retirada</th>
                                 <th>Recebido por</th>
                                 <th>Devolução</th>
@@ -193,7 +193,7 @@
                                         <span class="badge bg-secondary">Concluída</span>
                                     {% endif %}
                                 </td>
-                                <td>{{ mov.retirado_por.get_full_name|default:mov.retirado_por.username }}</td>
+                                <td>{{ mov.funcionario.nome_completo }}</td>
                                 <td>{{ mov.data_retirada|date:"d/m/y H:i" }}</td>
                                 <td>{{ mov.recebido_por.get_full_name|default:"-" }}</td>
                                 <td>{{ mov.data_devolucao|date:"d/m/y H:i"|default:"-" }}</td>
@@ -207,6 +207,8 @@
                                         {% else %}
                                             <span class="badge bg-success">Assinado</span>
                                         {% endif %}
+                                    {% empty %}
+                                        <span class="text-muted">-</span>
                                     {% endfor %}
                                 </td>
                             </tr>

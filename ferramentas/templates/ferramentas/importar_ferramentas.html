@@ -1,41 +1,27 @@
 
 <!-- ferramentas/importar_ferramentas.html -->
 {% extends 'ferramentas/ferramentas_base.html' %}
-{% load static %}
+{% load widget_tweaks %}
 
-{% block ferramentas_page_title %}Importar Ferramentas em Lote{% endblock %}
-
-{% block ferramentas_title %}
-    <i class="bi bi-file-earmark-arrow-up-fill me-2"></i>Importar Ferramentas
-{% endblock %}
-
-{% block ferramentas_actions %}
-    <a href="{% url 'ferramentas:ferramenta_list' %}" class="btn btn-outline-secondary">
-        <i class="bi bi-arrow-left me-1"></i>Voltar para a Lista
-    </a>
-{% endblock %}
+{% block ferramentas_page_title %}Importar Ferramentas{% endblock %}
+{% block ferramentas_title %}<i class="bi bi-file-earmark-arrow-up-fill me-2"></i>Importar Ferramentas{% endblock %}
 
 {% block ferramentas_content %}
 <div class="row justify-content-center">
     <div class="col-lg-8">
         <div class="card shadow-sm">
             <div class="card-body p-4 p-md-5">
-
-                <!-- Instruções para o Usuário -->
-                <div class="alert alert-info" role="alert">
-                    <h4 class="alert-heading"><i class="bi bi-info-circle-fill"></i> Como funciona?</h4>
-                    <p>Para importar múltiplas ferramentas de uma só vez, siga os passos abaixo:</p>
-                    <hr>
+                <div class="alert alert-info">
+                    <h5 class="alert-heading"><i class="bi bi-info-circle-fill me-1"></i>Como funciona?</h5>
                     <ol class="mb-0">
-                        <li><strong>Baixe o modelo:</strong> Clique no botão abaixo para baixar a planilha padrão no formato correto.</li>
-                        <li><strong>Preencha os dados:</strong> Abra o arquivo no Excel ou similar e preencha com as informações das suas ferramentas, seguindo o exemplo das colunas.</li>
-                        <li><strong>Faça o upload:</strong> Salve o arquivo e selecione-o no campo abaixo para enviar ao sistema.</li>
+                        <li><strong>Baixe o modelo</strong> no botão abaixo.</li>
+                        <li><strong>Preencha</strong> no Excel seguindo as colunas.</li>
+                        <li><strong>Envie</strong> o arquivo pelo campo abaixo.</li>
                     </ol>
                 </div>
-                <div class="alert alert-warning mt-3" role="alert">
-                    <i class="bi bi-exclamation-triangle-fill"></i>
-                    <strong>Atenção:</strong> A planilha modelo contém uma linha de exemplo (em itálico, linha 2).
-                    Remova-a ou substitua pelos seus dados reais antes de enviar.
+                <div class="alert alert-warning small">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                    A linha 2 do modelo é um <strong>exemplo</strong>. Remova-a ou substitua antes de enviar.
                 </div>
 
                 <div class="text-center my-4">
@@ -44,37 +30,32 @@
                     </a>
                 </div>
 
-                <!-- Formulário de Upload -->
-                <form method="post" enctype="multipart/form-data" novalidate>
+                <form method="post" enctype="multipart/form-data" novalidate class="js-submit-once">
                     {% csrf_token %}
-
                     {% if form.non_field_errors %}
-                    <div class="alert alert-danger">
-                        {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
-                    </div>
+                    <div class="alert alert-danger">{% for e in form.non_field_errors %}<div>{{ e }}</div>{% endfor %}</div>
                     {% endif %}
 
                     <div class="mb-3">
                         <label for="{{ form.file.id_for_label }}" class="form-label fw-bold">{{ form.file.label }}</label>
-                        {{ form.file }}
-                        {% if form.file.errors %}
-                        <div class="invalid-feedback d-block">
-                            {{ form.file.errors|first }}
-                        </div>
-                        {% endif %}
+                        {% render_field form.file class="form-control" accept=".xlsx,.xls,.csv" %}
+                        {% if form.file.help_text %}<div class="form-text">{{ form.file.help_text }}</div>{% endif %}
+                        {% for e in form.file.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
                     </div>
 
-                    <div class="d-grid gap-2 mt-4">
+                    <div class="d-grid mt-4">
                         <button type="submit" class="btn btn-primary btn-lg">
-                            <i class="bi bi-upload me-2"></i>Enviar e Processar Planilha
+                            <i class="bi bi-upload me-2"></i>Enviar e Processar
                         </button>
                     </div>
                 </form>
-
             </div>
         </div>
     </div>
 </div>
 {% endblock %}
+
+{% block ferramentas_extra_js %}{% include 'ferramentas/partials/_submit_once.html' %}{% endblock %}
+
 
 

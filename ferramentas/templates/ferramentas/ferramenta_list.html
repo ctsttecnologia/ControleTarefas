@@ -3,44 +3,7 @@
 {% extends 'ferramentas/ferramentas_base.html' %}
 
 {% block ferramentas_page_title %}Ferramentas{% endblock %}
-
-{% block ferramentas_title %}
-    <i class="bi bi-tools me-2"></i>Gerenciamento de Ferramentas
-{% endblock %}
-
-{% block ferramentas_actions %}
-    <div class="d-flex gap-2 flex-wrap">
-        {% if perms.ferramentas.gerar_qrcodes or user.is_superuser %}
-        <form action="{% url 'ferramentas:gerar_qrcodes_view' %}" method="post" class="m-0">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-main"
-                    onclick="return confirm('A geração roda em segundo plano e pode levar alguns minutos. Continuar?');" title="Gerar QR Codes para todas as ferramentas">
-                <i class="bi bi-qr-code-scan"></i>
-            </button>
-        </form>
-        {% endif %}
-        {% if perms.ferramentas.view_ferramenta or user.is_superuser %}
-        <a href="{% url 'ferramentas:imprimir_qrcodes' %}" class="btn btn-light fw-semibold">
-            <i class="bi bi-printer"></i> Etiquetas
-        </a>
-        {% endif %}
-        {% if perms.ferramentas.add_ferramenta or user.is_superuser %}
-        <a href="{% url 'ferramentas:importar_ferramentas' %}" class="btn btn-light fw-semibold">
-            <i class="bi bi-file-earmark-arrow-up"></i> Importar
-        </a>
-        {% endif %}
-        {% if perms.ferramentas.add_ferramenta or user.is_superuser %}
-        <a href="{% url 'ferramentas:ferramenta_create' %}" class="btn btn-light fw-semibold">
-            <i class="bi bi-plus-lg"></i> Nova Ferramenta
-        </a>
-        {% endif %}
-        {% if perms.ferramentas.view_dashboard or user.is_superuser %}
-        <a href="{% url 'ferramentas:dashboard' %}" class="btn btn-light fw-semibold">
-            <i class="bi bi-speedometer2"></i> Dashboard
-        </a>
-        {% endif %}
-    </div>
-{% endblock %}
+{% block ferramentas_title %}<i class="bi bi-tools me-2"></i>Gerenciamento de Ferramentas{% endblock %}
 
 {% block ferramentas_content %}
 <div class="card shadow-sm rounded-3">
@@ -49,26 +12,21 @@
     <div class="card-header p-3">
         <form method="get" class="row g-2 align-items-center">
             <div class="col-lg-4 col-md-6">
-                <input type="text" name="q" class="form-control"
-                       placeholder="Buscar nome, código ou patrimônio..."
-                       value="{{ query|default:'' }}">
+                <input type="search" name="q" class="form-control" aria-label="Buscar"
+                       placeholder="Buscar nome, código ou patrimônio..." value="{{ query|default:'' }}">
             </div>
             <div class="col-lg-3 col-md-4">
-                <select name="status" class="form-select">
-                    <option value="">Todos os Status</option>
+                <select name="status" class="form-select" aria-label="Status">
+                    <option value="">Todos os status</option>
                     {% for value, text in status_choices %}
                     <option value="{{ value }}" {% if status_atual == value %}selected{% endif %}>{{ text }}</option>
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-auto">
-                <button type="submit" class="btn btn-primary">
-                    <i class="bi bi-funnel me-1"></i> Filtrar
-                </button>
+            <div class="col-auto d-flex gap-2">
+                <button type="submit" class="btn btn-primary"><i class="bi bi-funnel me-1"></i>Filtrar</button>
                 {% if query or status_atual %}
-                <a href="{% url 'ferramentas:ferramenta_list' %}" class="btn btn-outline-secondary">
-                    <i class="bi bi-x-lg me-1"></i> Limpar
-                </a>
+                <a href="{% url 'ferramentas:ferramenta_list' %}" class="btn btn-outline-secondary"><i class="bi bi-x-lg me-1"></i>Limpar</a>
                 {% endif %}
             </div>
         </form>
@@ -79,89 +37,75 @@
         <table class="table table-hover mb-0 align-middle">
             <thead class="table-light">
                 <tr>
-                    <th class="ps-3">Nome / Patrimônio</th>
-                    <th>Código</th>
-                    <th>Status</th>
-                    <th>Localização</th>
-                    <th>Aquisição</th>
-                    <th class="text-center">Ações</th>
+                    <th class="ps-3">Nome / Patrimônio</th><th>Código</th><th>Status</th>
+                    <th>Localização</th><th>Aquisição</th><th class="text-center">Ações</th>
                 </tr>
             </thead>
             <tbody>
                 {% for ferramenta in ferramentas %}
+                {% with st=ferramenta.status_efetivo %}
                 <tr>
                     <td class="ps-3">
-                        <div>
-                            <a href="{{ ferramenta.get_absolute_url }}" class="fw-bold text-decoration-none">
-                                {{ ferramenta.nome }}
-                            </a>
-                            {% if ferramenta.mala %}
-                            <span class="ms-1" data-bs-toggle="tooltip" title="Mala: {{ ferramenta.mala.nome }}">
-                                <i class="bi bi-box-seam-fill text-secondary small"></i>
-                            </span>
-                            {% endif %}
-                            {% if ferramenta.esta_emprestada %}
-                            <span class="ms-1" data-bs-toggle="tooltip" title="Em uso">
-                                <i class="bi bi-person-fill-up text-warning small"></i>
-                            </span>
-                            {% endif %}
-                        </div>
-                        <small class="text-muted">{{ ferramenta.patrimonio|default:"Sem patrimônio" }}</small>
+                        <a href="{{ ferramenta.get_absolute_url }}" class="fw-bold text-decoration-none">{{ ferramenta.nome }}</a>
+                        {% if ferramenta.mala %}
+                        <i class="bi bi-box-seam-fill text-secondary small ms-1" data-bs-toggle="tooltip" title="Mala: {{ ferramenta.mala.nome }}"></i>
+                        {% endif %}
+                        <small class="text-muted d-block">{{ ferramenta.patrimonio|default:"Sem patrimônio" }}</small>
                     </td>
                     <td><code class="small">{{ ferramenta.codigo_identificacao }}</code></td>
                     <td>
-                        <span class="badge rounded-pill
-                            {% if ferramenta.status_efetivo == 'disponivel' %}bg-success-subtle text-success-emphasis border border-success-subtle
-                            {% elif ferramenta.status_efetivo == 'em_uso' %}bg-warning-subtle text-warning-emphasis border border-warning-subtle
-                            {% elif ferramenta.status_efetivo == 'em_manutencao' %}bg-info-subtle text-info-emphasis border border-info-subtle
-                            {% elif ferramenta.status_efetivo == 'descartada' %}bg-danger-subtle text-danger-emphasis border border-danger-subtle
-                            {% else %}bg-secondary-subtle text-secondary-emphasis{% endif %}">
+                        <span class="badge rounded-pill border
+                            {% if st == 'disponivel' %}bg-success-subtle text-success-emphasis border-success-subtle
+                            {% elif st == 'em_uso' %}bg-warning-subtle text-warning-emphasis border-warning-subtle
+                            {% elif st == 'em_manutencao' %}bg-info-subtle text-info-emphasis border-info-subtle
+                            {% elif st == 'pendente_patrimonio' %}bg-primary-subtle text-primary-emphasis border-primary-subtle
+                            {% elif st == 'avariada' or st == 'extraviada' or st == 'descartada' %}bg-danger-subtle text-danger-emphasis border-danger-subtle
+                            {% else %}bg-secondary-subtle text-secondary-emphasis border-secondary-subtle{% endif %}">
                             {{ ferramenta.get_status_efetivo_display }}
                         </span>
                     </td>
-                    <td class="small">{{ ferramenta.localizacao_padrao|default:"-" }}</td>
-                    <td class="small">{{ ferramenta.data_aquisicao|date:"d/m/Y"|default:"-" }}</td>
+                    <td class="small">{{ ferramenta.localizacao_padrao|default:"—" }}</td>
+                    <td class="small">{{ ferramenta.data_aquisicao|date:"d/m/Y"|default:"—" }}</td>
                     <td class="text-center">
                         <div class="action-buttons">
-                            <a href="{{ ferramenta.get_absolute_url }}" class="btn btn-outline-primary action-btn" title="Painel">
+                            <a href="{{ ferramenta.get_absolute_url }}" class="btn btn-outline-primary action-btn" title="Detalhes">
                                 <i class="bi bi-display"></i>
                             </a>
-                            {% if perms.ferramentas.change_ferramenta or user.is_superuser %}
+                            {% if perms.ferramentas.change_ferramenta %}
                             <a href="{% url 'ferramentas:ferramenta_update' pk=ferramenta.pk %}" class="btn btn-outline-secondary action-btn" title="Editar">
                                 <i class="bi bi-pencil"></i>
                             </a>
                             {% endif %}
-                            {% if ferramenta.termo_ativo %}
-                                {% if perms.ferramentas.view_termoderesponsabilidade or user.is_superuser %}
-                                <a href="{% url 'ferramentas:termo_detail' pk=ferramenta.termo_ativo.pk %}"
-                                class="btn btn-outline-info action-btn" title="Termo #{{ ferramenta.termo_ativo.pk }}">
-                                    <i class="bi bi-file-earmark-text"></i>
-                                </a>
-                                {% endif %}
+                            {% if ferramenta.termo_ativo and perms.ferramentas.view_termoderesponsabilidade %}
+                            <a href="{% url 'ferramentas:termo_detail' pk=ferramenta.termo_ativo.pk %}"
+                               class="btn btn-outline-info action-btn" title="Termo #{{ ferramenta.termo_ativo.pk }}">
+                                <i class="bi bi-file-earmark-text"></i>
+                            </a>
                             {% endif %}
-                            {% if ferramenta.status == 'disponivel' %}
-                                {% if perms.ferramentas.inativar_ferramenta or user.is_superuser %}
-                                <button type="button" class="btn btn-outline-danger action-btn btn-inativar" title="Inativar"
+                            {% if perms.ferramentas.change_ferramenta %}
+                                {% if st == 'disponivel' %}
+                                <button type="button" class="btn btn-outline-danger action-btn" title="Inativar"
                                         data-bs-toggle="modal" data-bs-target="#confirmInativarModal"
                                         data-url="{% url 'ferramentas:ferramenta_inativar' pk=ferramenta.pk %}"
                                         data-nome="{{ ferramenta.nome }}">
                                     <i class="bi bi-trash"></i>
                                 </button>
+                                {% else %}
+                                <span class="d-inline-block" data-bs-toggle="tooltip" title="Só é possível inativar ferramentas disponíveis">
+                                    <button type="button" class="btn btn-outline-danger action-btn" disabled><i class="bi bi-trash"></i></button>
+                                </span>
                                 {% endif %}
-                            {% else %}
-                                <button type="button" class="btn btn-outline-danger action-btn" disabled title="Indisponível neste status">
-                                    <i class="bi bi-trash"></i>
-                                </button>
                             {% endif %}
                         </div>
                     </td>
                 </tr>
+                {% endwith %}
                 {% empty %}
                 <tr>
                     <td colspan="6" class="text-center py-5">
                         <i class="bi bi-inbox display-4 text-muted d-block mb-2"></i>
                         <h6 class="text-muted">Nenhuma ferramenta encontrada.</h6>
-                        {% if perms.ferramentas.add_ferramenta or user.is_superuser %}
+                        {% if perms.ferramentas.add_ferramenta and not query and not status_atual %}
                         <a href="{% url 'ferramentas:ferramenta_create' %}" class="btn btn-sm btn-primary mt-2">
                             <i class="bi bi-plus-lg me-1"></i>Adicionar ferramenta
                         </a>
@@ -174,60 +118,48 @@
     </div>
 
     {% if is_paginated %}
-    <div class="card-footer">
-        {% include 'partials/pagination.html' %}
-    </div>
+    <div class="card-footer">{% include 'partials/pagination.html' %}</div>
     {% endif %}
 </div>
 
-<!-- Modal de Confirmação -->
-<div class="modal fade" id="confirmInativarModal" tabindex="-1">
+{% if perms.ferramentas.change_ferramenta %}
+<div class="modal fade" id="confirmInativarModal" tabindex="-1" aria-labelledby="inativarTitulo" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header border-danger">
-                <h5 class="modal-title text-danger">
+        <form id="inativarForm" method="post" class="modal-content">
+            {% csrf_token %}
+            <div class="modal-header">
+                <h5 class="modal-title text-danger" id="inativarTitulo">
                     <i class="bi bi-exclamation-triangle me-2"></i>Confirmar Inativação
                 </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                Tem certeza que deseja marcar <strong id="ferramentaNomeModal" class="text-danger"></strong> como descartada?
+                Marcar <strong id="ferramentaNomeModal" class="text-danger"></strong> como descartada?
                 <div class="alert alert-warning mt-3 mb-0 small">
-                    <i class="bi bi-info-circle me-1"></i>Esta ação pode ser revertida apenas por um administrador.
+                    <i class="bi bi-info-circle me-1"></i>Só um administrador pode reverter esta ação.
                 </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-                {% if perms.ferramentas.inativar_ferramenta or user.is_superuser %}
-                <form id="inativarForm" method="post" class="d-inline">
-                    {% csrf_token %}
-                    <button type="submit" class="btn btn-danger">
-                        <i class="bi bi-trash me-1"></i>Sim, Inativar
-                    </button>
-                </form>
-                {% endif %}
+                <button type="submit" class="btn btn-danger"><i class="bi bi-trash me-1"></i>Sim, inativar</button>
             </div>
-        </div>
+        </form>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block ferramentas_extra_js %}
 <script>
-document.addEventListener('DOMContentLoaded', function () {
-    // Tooltips
-    [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]')).forEach(function (el) {
-        new bootstrap.Tooltip(el);
-    });
-    // Modal de inativação
+document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(el => new bootstrap.Tooltip(el));
+
     const modal = document.getElementById('confirmInativarModal');
-    if (modal) {
-        modal.addEventListener('show.bs.modal', function (e) {
-            const btn = e.relatedTarget;
-            document.getElementById('ferramentaNomeModal').textContent = btn.dataset.nome;
-            document.getElementById('inativarForm').action = btn.dataset.url;
-        });
-    }
+    modal?.addEventListener('show.bs.modal', e => {
+        const btn = e.relatedTarget;
+        document.getElementById('ferramentaNomeModal').textContent = btn.dataset.nome;
+        document.getElementById('inativarForm').action = btn.dataset.url;
+    });
 });
 </script>
 {% endblock %}

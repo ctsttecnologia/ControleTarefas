@@ -1,0 +1,25 @@
+
+{% if page_obj.has_other_pages %}
+<nav aria-label="Paginação">
+    <ul class="pagination pagination-sm justify-content-center mb-0">
+        {% if page_obj.has_previous %}
+        <li class="page-item"><a class="page-link" href="{% querystring page=1 %}" aria-label="Primeira">&laquo;</a></li>
+        <li class="page-item"><a class="page-link" href="{% querystring page=page_obj.previous_page_number %}">&lsaquo;</a></li>
+        {% endif %}
+
+        {% for n in page_obj.paginator.page_range %}
+            {% if n == page_obj.number %}
+            <li class="page-item active" aria-current="page"><span class="page-link">{{ n }}</span></li>
+            {% elif n > page_obj.number|add:'-3' and n < page_obj.number|add:'3' %}
+            <li class="page-item"><a class="page-link" href="{% querystring page=n %}">{{ n }}</a></li>
+            {% endif %}
+        {% endfor %}
+
+        {% if page_obj.has_next %}
+        <li class="page-item"><a class="page-link" href="{% querystring page=page_obj.next_page_number %}">&rsaquo;</a></li>
+        <li class="page-item"><a class="page-link" href="{% querystring page=page_obj.paginator.num_pages %}" aria-label="Última">&raquo;</a></li>
+        {% endif %}
+    </ul>
+</nav>
+{% endif %}
+

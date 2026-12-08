@@ -1,29 +1,21 @@
 
 <!-- ferramentas/ferramenta_form.html -->
 {% extends 'ferramentas/ferramentas_base.html' %}
-{% load widget_tweaks %}
 
-{% block title %}
-    {% if is_create %}Nova Ferramenta{% else %}Editar Ferramenta{% endif %}
-{% endblock %}
+{% block ferramentas_page_title %}{% if is_create %}Nova Ferramenta{% else %}Editar {{ form.instance.nome }}{% endif %}{% endblock %}
 
 {% block ferramentas_title %}
     {% if is_create %}
-        <i class="bi bi-plus-circle me-2"></i> Adicionar Ferramenta
+        <i class="bi bi-plus-circle me-2"></i>Adicionar Ferramenta
     {% else %}
-        <i class="bi bi-pencil-square me-2"></i> Editar: {{ form.instance.nome }}
-    {% endif %}
-{% endblock %}
-
-{% block ferramentas_actions %}
-    {% if perms.ferramentas.view_ferramenta or user.is_superuser %}
-        <a href="{% url 'ferramentas:ferramenta_list' %}" class="btn btn-light fw-semibold">
-            <i class="bi bi-arrow-left me-1"></i> Voltar
-        </a>
+        <i class="bi bi-pencil-square me-2"></i>Editar: {{ form.instance.nome }}
     {% endif %}
 {% endblock %}
 
 {% block ferramentas_content %}
+{% if is_create %}{% url 'ferramentas:ferramenta_list' as cancel_url %}
+{% else %}{% url 'ferramentas:ferramenta_detail' pk=form.instance.pk as cancel_url %}{% endif %}
+
 <div class="row justify-content-center">
     <div class="col-lg-9">
         <div class="card shadow-sm">
@@ -36,123 +28,49 @@
                         {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
                     </div>
                     {% endif %}
+                    {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
 
-                    <!-- Seção: Identificação -->
-                    <h6 class="text-uppercase text-muted small fw-bold border-bottom pb-2 mb-3">
-                        <i class="bi bi-tag me-1"></i> Identificação
-                    </h6>
+                    <h6 class="text-uppercase text-muted small fw-bold border-bottom pb-2 mb-3"><i class="bi bi-tag me-1"></i>Identificação</h6>
                     <div class="row g-3 mb-4">
-                        <div class="col-md-6">
-                            <label for="{{ form.nome.id_for_label }}" class="form-label">Nome <span class="text-danger">*</span></label>
-                            {% render_field form.nome class="form-control" %}
-                            {% for e in form.nome.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
-                        </div>
-                        <div class="col-md-3">
-                            <label for="{{ form.codigo_identificacao.id_for_label }}" class="form-label">Código <span class="text-danger">*</span></label>
-                            {% render_field form.codigo_identificacao class="form-control" %}
-                            {% for e in form.codigo_identificacao.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
-                        </div>
-                        <div class="col-md-3">
-                            <label for="{{ form.patrimonio.id_for_label }}" class="form-label">Patrimônio</label>
-                            {% render_field form.patrimonio class="form-control" %}
-                            {% for e in form.patrimonio.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
-                        </div>
+                        {% include 'ferramentas/partials/_campo.html' with field=form.nome col='col-md-6' %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.codigo_identificacao col='col-md-3' %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.patrimonio col='col-md-3' %}
                     </div>
 
-                    <!-- Seção: Especificações -->
-                    <h6 class="text-uppercase text-muted small fw-bold border-bottom pb-2 mb-3">
-                        <i class="bi bi-gear me-1"></i>Especificações
-                    </h6>
+                    <h6 class="text-uppercase text-muted small fw-bold border-bottom pb-2 mb-3"><i class="bi bi-gear me-1"></i>Especificações</h6>
                     <div class="row g-3 mb-4">
-                        <div class="col-md-3">
-                            <label for="{{ form.fabricante_marca.id_for_label }}" class="form-label">Fabricante</label>
-                            {% render_field form.fabricante_marca class="form-control" %}
-                        </div>
-                        <div class="col-md-3">
-                            <label for="{{ form.modelo.id_for_label }}" class="form-label">Modelo</label>
-                            {% render_field form.modelo class="form-control" %}
-                        </div>
-                        <div class="col-md-3">
-                            <label for="{{ form.serie.id_for_label }}" class="form-label">Série</label>
-                            {% render_field form.serie class="form-control" %}
-                        </div>
-                        <div class="col-md-3">
-                            <label for="{{ form.tamanho_polegadas.id_for_label }}" class="form-label">Polegada</label>
-                            {% render_field form.tamanho_polegadas class="form-control" %}
-                        </div>
+                        {% include 'ferramentas/partials/_campo.html' with field=form.fabricante_marca col='col-md-3' %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.modelo col='col-md-3' %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.serie col='col-md-3' %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.tamanho_polegadas col='col-md-3' %}
                     </div>
 
-                    <!-- Seção: Controle -->
-                    <h6 class="text-uppercase text-muted small fw-bold border-bottom pb-2 mb-3">
-                        <i class="bi bi-clipboard-data me-1"></i>Controle
-                    </h6>
+                    <h6 class="text-uppercase text-muted small fw-bold border-bottom pb-2 mb-3"><i class="bi bi-clipboard-data me-1"></i>Controle</h6>
                     <div class="row g-3 mb-4">
-                        <div class="col-md-3">
-                            <label for="{{ form.data_aquisicao.id_for_label }}" class="form-label">Aquisição <span class="text-danger">*</span></label>
-                            {% render_field form.data_aquisicao class="form-control" %}
-                            {% for e in form.data_aquisicao.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
-                        </div>
-                        <div class="col-md-3">
-                            <label for="{{ form.quantidade.id_for_label }}" class="form-label">Quantidade</label>
-                            {% render_field form.quantidade class="form-control" %}
-                        </div>
-                        <div class="col-md-3">
-                            <label for="{{ form.numero_laudo_tecnico.id_for_label }}" class="form-label">Nº Laudo</label>
-                            {% render_field form.numero_laudo_tecnico class="form-control" %}
-                        </div>
-                        <div class="col-md-3">
-                            <label for="{{ form.localizacao_padrao.id_for_label }}" class="form-label">Localização <span class="text-danger">*</span></label>
-                            {% render_field form.localizacao_padrao class="form-control" %}
-                            {% for e in form.localizacao_padrao.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
-                        </div>
+                        {% include 'ferramentas/partials/_campo.html' with field=form.data_aquisicao col='col-md-3' %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.quantidade col='col-md-3' %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.numero_laudo_tecnico col='col-md-3' %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.localizacao_padrao col='col-md-3' %}
                     </div>
 
-                    <!-- Seção: Relacionamentos -->
-                    <h6 class="text-uppercase text-muted small fw-bold border-bottom pb-2 mb-3">
-                        <i class="bi bi-link-45deg me-1"></i>Relacionamentos
-                    </h6>
+                    <h6 class="text-uppercase text-muted small fw-bold border-bottom pb-2 mb-3"><i class="bi bi-link-45deg me-1"></i>Relacionamentos</h6>
                     <div class="row g-3 mb-4">
-                        <div class="col-md-6">
-                            <label for="{{ form.fornecedor.id_for_label }}" class="form-label">Fornecedor</label>
-                            {% render_field form.fornecedor class="form-select" %}
-                            {% for e in form.fornecedor.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
-                        </div>
-                        <div class="col-md-6">
-                            <label for="{{ form.mala.id_for_label }}" class="form-label">Mala</label>
-                            {% render_field form.mala class="form-select" %}
-                            {% if form.mala.help_text %}
-                            <small class="form-text text-muted">{{ form.mala.help_text }}</small>
-                            {% endif %}
-                            {% for e in form.mala.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
-                        </div>
+                        {% include 'ferramentas/partials/_campo.html' with field=form.fornecedor col='col-md-6' select=True %}
+                        {% include 'ferramentas/partials/_campo.html' with field=form.mala col='col-md-6' select=True %}
                     </div>
 
-                    <!-- Observações -->
-                    <div class="mb-4">
-                        <label for="{{ form.observacoes.id_for_label }}" class="form-label">Observações</label>
-                        {% render_field form.observacoes class="form-control" %}
-                        {% for e in form.observacoes.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+                    <div class="row mb-4">
+                        {% include 'ferramentas/partials/_campo.html' with field=form.observacoes col='col-12' %}
                     </div>
 
-                    <!-- Rodapé -->
                     <hr>
-                    <div class="d-flex justify-content-between align-items-center">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <small class="text-muted"><span class="text-danger">*</span> Campos obrigatórios</small>
                         <div class="d-flex gap-2">
-                            <a href="{% url 'ferramentas:ferramenta_list' %}" class="btn btn-outline-secondary">Cancelar</a>
-                            {% if is_create %}
-                                {% if perms.ferramentas.add_ferramenta or user.is_superuser %}
-                                <button type="submit" class="btn btn-primary px-4">
-                                    <i class="bi bi-check-lg me-1"></i>Salvar
-                                </button>
-                                {% endif %}
-                            {% else %}
-                                {% if perms.ferramentas.change_ferramenta or user.is_superuser %}
-                                <button type="submit" class="btn btn-primary px-4">
-                                    <i class="bi bi-check-lg me-1"></i>Salvar
-                                </button>
-                                {% endif %}
-                            {% endif %}
+                            <a href="{{ cancel_url }}" class="btn btn-outline-secondary">Cancelar</a>
+                            <button type="submit" class="btn btn-primary px-4">
+                                <i class="bi bi-check-lg me-1"></i>Salvar
+                            </button>
                         </div>
                     </div>
                 </form>
@@ -161,4 +79,5 @@
     </div>
 </div>
 {% endblock %}
+
 

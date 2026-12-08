@@ -4,6 +4,7 @@ import base64
 import logging
 from io import BytesIO
 import json
+from plotly import data
 import requests
 from django.contrib.contenttypes.models import ContentType
 import zipfile
@@ -34,7 +35,7 @@ from core.mixins import (
 from core.models import TokenAssinaturaRemota
 from django.conf import settings
 from usuario.models import Filial
-
+from departamento_pessoal.models import Funcionario 
 from .forms import (
     DevolucaoForm, FerramentaForm, MovimentacaoForm, 
     UploadFileForm, MalaFerramentasForm, TermoResponsabilidadeForm
@@ -53,6 +54,9 @@ from django.views import View
 from django.views.generic import DetailView, ListView
 from django.db import IntegrityError, transaction
 from .tasks import gerar_qrcodes_task
+from datetime import date
+from django.core.exceptions import ValidationError
+from django.http import Http404
 
 
 
@@ -60,7 +64,17 @@ logger = logging.getLogger(__name__)
 
 # Definir uma constante para evitar repetição:
 _APP = 'ferramentas'
+MESES_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
+            'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
 
+def _ultimos_meses(n=6):
+    """Primeiro dia de cada um dos últimos n meses, do mais antigo ao atual."""
+    d = timezone.localdate().replace(day=1)
+    meses = []
+    for _ in range(n):
+        meses.append(d)
+        d = (d - timedelta(days=1)).replace(day=1)
+    return meses[::-1]  
 # =============================================================================
 # MIXINS ESPECÍFICOS DO APP
 # =============================================================================
@@ -96,6 +110,26 @@ class DashboardView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixi
     app_label_required = _APP
     template_name = 'ferramentas/dashboard.html'
 
+    ACOES = [
+        # (url_name, texto, ícone, classe, permissão)
+        ('ferramentas:ferramenta_create', 'Nova Ferramenta', 'bi-plus-circle', 'primary', 'ferramentas.add_ferramenta'),
+        ('ferramentas:ferramenta_list', 'Ferramentas', 'bi-tools', 'outline-primary', 'ferramentas.view_ferramenta'),
+        ('ferramentas:mala_create', 'Nova Mala', 'bi-briefcase', 'success', 'ferramentas.add_malaferramentas'),
+        ('ferramentas:mala_list', 'Malas/Kits', 'bi-briefcase-fill', 'outline-success', 'ferramentas.view_malaferramentas'),
+        ('ferramentas:criar_termo_responsabilidade', 'Novo Termo', 'bi-file-earmark-plus', 'warning', 'ferramentas.add_termoderesponsabilidade'),
+        ('ferramentas:termoderesponsabilidade_list', 'Termos', 'bi-file-earmark-text', 'outline-warning', 'ferramentas.view_termoderesponsabilidade'),
+        ('ferramentas:importar_ferramentas', 'Importar', 'bi-upload', 'outline-secondary', 'ferramentas.importar_ferramenta'),
+        ('ferramentas:imprimir_qrcodes', 'Imprimir QR', 'bi-qr-code', 'outline-dark', 'ferramentas.view_ferramenta'),
+    ]
+
+    def _acoes_permitidas(self):
+        user = self.request.user
+        return [
+            {'url': reverse(u), 'texto': t, 'icone': i, 'classe': c}
+            for u, t, i, c, p in self.ACOES if user.has_perm(p)
+        ]
+
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         request = self.request
@@ -125,6 +159,9 @@ class DashboardView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixi
             'status_ferramentas': f_stats,
             'status_malas': m_stats,
             'status_total': self._totais(f_stats, m_stats, movimentacoes_qs, atividades_qs),
+            'acoes_rapidas': self._acoes_permitidas(),
+            'pode_gerar_qr': self.request.user.has_perm('ferramentas.change_ferramenta'),
+
 
             # Gráficos
             'ferramentas_chart_data': {
@@ -224,27 +261,28 @@ class FerramentaListView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScope
                 Q(patrimonio__icontains=search)
             )
 
-        if status_filter:
-            if status_filter == Ferramenta.Status.EM_USO:
-                qs = qs.filter(Q(status=status_filter) | Q(mala__status=MalaFerramentas.Status.EM_USO))
-            elif status_filter == Ferramenta.Status.DISPONIVEL:
-                qs = qs.filter(status=status_filter).filter(
-                    Q(mala__isnull=True) | Q(mala__status=MalaFerramentas.Status.DISPONIVEL)
-                )
-            else:
-                qs = qs.filter(status=status_filter)
-        else:
-            qs = qs.ativas()
+        S, MS = Ferramenta.Status, MalaFerramentas.Status
+        if status_filter not in S.values:
+            return qs.ativas().order_by('nome')
 
-        return qs.distinct().order_by('nome')
+        if status_filter == S.EM_USO:
+            qs = qs.filter(Q(status=S.EM_USO) | Q(mala__status=MS.EM_USO))
+        elif status_filter == S.DISPONIVEL:
+            qs = qs.filter(status=S.DISPONIVEL).filter(
+                Q(mala__isnull=True) | Q(mala__status=MS.DISPONIVEL)
+            )
+        else:
+            qs = qs.filter(status=status_filter)
+        return qs.order_by('nome')
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['status_choices'] = Ferramenta.Status.choices
-        context['status_atual'] = self.request.GET.get('status', '')
-        context['query'] = self.request.GET.get('q', '')
+        context.update(
+            status_choices=Ferramenta.Status.choices,
+            status_atual=self.request.GET.get('status', ''),
+            query=self.request.GET.get('q', ''),
+        )
         return context
-
 
 class FerramentaDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin, DetailView):
     app_label_required = _APP
@@ -254,38 +292,39 @@ class FerramentaDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialSco
 
     def get_queryset(self):
         return super().get_queryset().select_related('mala', 'filial', 'fornecedor').prefetch_related(
+            'movimentacoes__assinaturas',
             'movimentacoes__retirado_por',
             'movimentacoes__recebido_por',
-            'atividades__usuario'
         )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        ferramenta = self.object
+        f = self.object
+        movs = list(f.movimentacoes.all())
 
-        context['status_efetivo'] = ferramenta.status_efetivo
-        context['status_efetivo_display'] = ferramenta.get_status_efetivo_display
-        context['movimentacoes'] = ferramenta.movimentacoes.all()
-        context['atividades'] = ferramenta.atividades.all()[:20]
-        context['movimentacao_ativa'] = next(
-            (m for m in context['movimentacoes'] if m.esta_ativa), None
-        )
+        # Gráfico: últimos 6 meses, com zero nos meses sem uso
+        meses = _ultimos_meses(6)
+        contagem = {
+            (d['month'].year, d['month'].month): d['count']
+            for d in f.movimentacoes.filter(data_retirada__date__gte=meses[0])
+                .annotate(month=TruncMonth('data_retirada'))
+                .values('month').annotate(count=Count('id'))
+        }
 
-        # Gráfico de uso (últimos 6 meses)
-        six_months_ago = timezone.now() - timedelta(days=180)
-        usage_data = (
-            Movimentacao.objects.filter(
-                ferramenta=ferramenta, data_retirada__gte=six_months_ago
-            )
-            .annotate(month=TruncMonth('data_retirada'))
-            .values('month')
-            .annotate(count=Count('id'))
-            .order_by('month')
+        context.update(
+            status_efetivo=f.status_efetivo,
+            status_efetivo_display=f.get_status_efetivo_display,
+            movimentacoes=movs,
+            movimentacao_ativa=next((m for m in movs if m.esta_ativa), None),
+            atividades=f.atividades.select_related('usuario').order_by('-timestamp')[:20],
+            chart={
+                'labels': [f"{MESES_PT[m.month - 1]}/{m.year}" for m in meses],
+                'data': [contagem.get((m.year, m.month), 0) for m in meses],
+            },
+            titulo_pagina=f"Painel de Controle: {f.nome}",
         )
-        context['chart_labels'] = json.dumps([d['month'].strftime('%b/%Y') for d in usage_data])
-        context['chart_data'] = json.dumps([d['count'] for d in usage_data])
-        context['titulo_pagina'] = f"Painel de Controle: {ferramenta.nome}"
         return context
+
 
 
 class FerramentaCreateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin, FilialAtribuicaoMixin, AtividadeLogMixin, CreateView):
@@ -333,13 +372,16 @@ class FerramentaUpdateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialSco
 
     def form_valid(self, form):
         response = super().form_valid(form)
-        self._log_atividade(
-            ferramenta=self.object,
-            tipo=Atividade.TipoAtividade.ALTERACAO,
-            descricao="Dados da ferramenta foram atualizados."
-        )
+        if form.has_changed():
+            campos = ', '.join(form.fields[c].label or c for c in form.changed_data)
+            self._log_atividade(
+                ferramenta=self.object,
+                tipo=Atividade.TipoAtividade.ALTERACAO,
+                descricao=f"Campos alterados: {campos}.",
+            )
         messages.success(self.request, f"'{self.object.nome}' atualizada com sucesso.")
         return response
+
 
     def get_success_url(self):
         return self.object.get_absolute_url()
@@ -357,6 +399,7 @@ class FerramentaUpdateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialSco
 
 class MalaListView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin, ListView):
     app_label_required = _APP
+    permission_required = 'ferramentas.view_malaferramentas'
     model = MalaFerramentas
     template_name = 'ferramentas/mala_list.html'
     context_object_name = 'malas'
@@ -400,6 +443,13 @@ class MalaDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMix
             (m for m in context['movimentacoes'] if m.esta_ativa), None
         )
         context['titulo_pagina'] = f"Painel de Controle: {mala.nome}"
+        context['total_itens'] = self.object.itens.count()
+        context['movimentacoes'] = (
+            self.object.movimentacoes
+            .select_related('funcionario', 'recebido_por')
+            .prefetch_related('assinaturas')
+            .order_by('-data_retirada')
+        )
         return context
 
 
@@ -538,77 +588,127 @@ class InativarFerramentaView(AcaoFerramentaBaseView):
 #    (defesa final, caso dois requests passem pela validação do form
 #    ao mesmo tempo e caiam juntos na constraint do banco)
 # =============================================================================
-class MovimentacaoCreateView(LoginRequiredMixin, AppPermissionMixin,
-                              ItemRetrievalMixin, AtividadeLogMixin, CreateView):
+
+def _client_ip(request):
+    """IP real atrás de proxy (nginx). Só confie no X-Forwarded-For se o proxy for seu."""
+    xff = request.META.get('HTTP_X_FORWARDED_FOR')
+    return xff.split(',')[0].strip() if xff else request.META.get('REMOTE_ADDR')
+
+
+class MovimentacaoCreateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin,
+                             ItemRetrievalMixin, AtividadeLogMixin, CreateView):
     app_label_required = _APP
     model = Movimentacao
     form_class = MovimentacaoForm
     template_name = 'ferramentas/retirada_form.html'
 
     def dispatch(self, request, *args, **kwargs):
-        self.ferramenta = None
-        self.mala = None
-        if 'ferramenta_pk' in self.kwargs:
-            self.ferramenta = self._get_item_seguro(Ferramenta, self.kwargs['ferramenta_pk'])
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        self.ferramenta = self.mala = None
+        if 'ferramenta_pk' in kwargs:
+            self.ferramenta = self._get_item_seguro(Ferramenta, kwargs['ferramenta_pk'])
             self.permission_required = 'ferramentas.retirar_ferramenta'
-        elif 'mala_pk' in self.kwargs:
-            self.mala = self._get_item_seguro(MalaFerramentas, self.kwargs['mala_pk'])
+        elif 'mala_pk' in kwargs:
+            self.mala = self._get_item_seguro(MalaFerramentas, kwargs['mala_pk'])
             self.permission_required = 'ferramentas.retirar_mala'
+        else:
+            raise Http404("Item não informado.")
         return super().dispatch(request, *args, **kwargs)
+
+    @property
+    def item(self):
+        return self.ferramenta or self.mala
+
+    @property
+    def campo_item(self):
+        return 'ferramenta' if self.ferramenta else 'mala'
+
+    def _assinatura_remota(self, form):
+        if 'assinatura_remota' in form.cleaned_data:
+            return bool(form.cleaned_data['assinatura_remota'])
+        return self.request.POST.get('modo_assinatura') == 'remoto'
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        kwargs['request'] = self.request
-        kwargs['ferramenta'] = self.ferramenta
-        kwargs['mala'] = self.mala
+        kwargs.update(request=self.request, ferramenta=self.ferramenta, mala=self.mala)
         return kwargs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        item = self.ferramenta or self.mala
-        context['item'] = item
-        context['titulo_pagina'] = f"Checklist de Retirada: {item.nome}"
+        context['item'] = self.item
+        context['titulo_pagina'] = f"Checklist de Retirada: {self.item.nome}"
         return context
 
     @transaction.atomic
     def form_valid(self, form):
-        """
-        MySQL não suporta UniqueConstraint condicional, então a proteção contra
-        duas retiradas simultâneas do mesmo item é feita aqui: select_for_update()
-        trava a linha do item até o fim da transação, serializando requests
-        concorrentes. O segundo request só segue depois do commit/rollback do
-        primeiro, e aí a checagem de "já ativa" abaixo detecta o conflito.
-        """
-        item = self.ferramenta or self.mala
-        if item is None:
-            form.add_error(None, "Movimentação sem item associado.")
+        cd = form.cleaned_data
+        remota = self._assinatura_remota(form)
+
+        # MySQL não tem UniqueConstraint condicional: trava a linha do item até o commit
+        item = self.item.__class__.objects.select_for_update().get(pk=self.item.pk)
+
+        # dentro do form_valid, logo após a checagem de retirada ativa:
+        funcionario = cd['funcionario']
+        usuario = funcionario.usuario or self.request.user  # funcionário sem login → quem registrou
+
+        funcionario = Funcionario.objects.filter(usuario=usuario).first()
+        if not funcionario:
+            form.add_error('retirado_por', f"{usuario} não possui cadastro de funcionário vinculado.")
             return self.form_invalid(form)
 
-        ItemModel = item.__class__
-        # Lock pessimista na linha do item: qualquer outra transação que tente
-        # dar select_for_update() no mesmo registro espera aqui até esta commitar.
-        ItemModel.objects.select_for_update().get(pk=item.pk)
+        if Movimentacao.objects.filter(**{self.campo_item: item},
+                                       data_devolucao__isnull=True).exists():
+            form.add_error(None, "Este item já possui uma retirada ativa. Atualize a página e tente novamente.")
+            return self.form_invalid(form)
 
-        campo_item = 'ferramenta' if self.ferramenta else 'mala'
-        ja_ativa = Movimentacao.objects.filter(
-            **{campo_item: item}, data_devolucao__isnull=True
-        ).exists()
-        if ja_ativa:
-            form.add_error(
-                None,
-                "Este item já possui uma retirada ativa. Atualize a página e tente novamente."
-            )
+        if not remota and not cd.get('assinatura_base64'):
+            form.add_error(None, "A assinatura do responsável é obrigatória.")
             return self.form_invalid(form)
 
         try:
-            return self._processar_retirada(form)
+            with transaction.atomic():  # savepoint
+                mov = form.save(commit=False)
+                setattr(mov, self.campo_item, item)
+                mov.filial = item.filial
+                mov.registrado_por = self.request.user   # quem operou o sistema
+                mov.funcionario = cd['funcionario']  # quem retirou
+                mov.retirado_por = cd['funcionario'].usuario or self.request.user
+
+                mov.save()
+
+                item.status = item.Status.EM_USO
+                item.save(update_fields=['status'])
+
+                if remota:
+                    TokenAssinaturaRemota.gerar(
+                        movimentacao=mov, tipo=AssinaturaMovimentacao.Tipo.RETIRADA,
+                    )
+                else:
+                    ass = AssinaturaMovimentacao.objects.create(
+                        movimentacao=mov, tipo=AssinaturaMovimentacao.Tipo.RETIRADA,
+                    )
+                    ass.salvar_assinatura(assinatura_base64=cd['assinatura_base64'],
+                                          ip=_client_ip(self.request))
         except IntegrityError:
-            transaction.set_rollback(True)
             form.add_error(None, "Este item acabou de ser retirado por outro usuário. Tente novamente.")
             return self.form_invalid(form)
+        except ValidationError as e:
+            form.add_error(None, e.messages)
+            return self.form_invalid(form)
+
+        self.object = mov
+        self._log_atividade(
+            tipo=Atividade.TipoAtividade.RETIRADA,
+            descricao=f"Retirada para {mov.funcionario}, registrada por {self.request.user}.",
+            ferramenta=self.ferramenta, mala=self.mala,
+        )
+        msg = " Link de assinatura gerado." if remota else ""
+        messages.success(self.request, f"Retirada de '{item.nome}' registrada.{msg}")
+        return redirect(item.get_absolute_url())
 
 class DevolucaoUpdateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin,
-                           AtividadeLogMixin, UpdateView):
+                          AtividadeLogMixin, UpdateView):
     app_label_required = _APP
     model = Movimentacao
     form_class = DevolucaoForm
@@ -616,15 +716,22 @@ class DevolucaoUpdateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScop
     context_object_name = 'movimentacao'
 
     def get_queryset(self):
-        return super().get_queryset().filter(data_devolucao__isnull=True)
+        return (super().get_queryset()
+                .filter(data_devolucao__isnull=True)
+                .select_related('ferramenta', 'mala', 'retirado_por')
+                .prefetch_related('mala__itens'))
 
     def dispatch(self, request, *args, **kwargs):
-        obj = self.get_object()
-        if obj.mala_id:
-            self.permission_required = 'ferramentas.devolver_mala'
-        else:
-            self.permission_required = 'ferramentas.devolver_ferramenta'
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        self.object = self.get_object()
+        self.permission_required = (
+            'ferramentas.devolver_mala' if self.object.mala_id else 'ferramentas.devolver_ferramenta'
+        )
         return super().dispatch(request, *args, **kwargs)
+
+    def get_object(self, queryset=None):
+        return getattr(self, 'object', None) or super().get_object(queryset)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -633,47 +740,41 @@ class DevolucaoUpdateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScop
 
     @transaction.atomic
     def form_valid(self, form):
-        assinatura_base64 = self.request.POST.get('assinatura_base64')
-        if not assinatura_base64:
-            form.add_error(None, "A assinatura é obrigatória.")
-            return self.form_invalid(form)
+        # Trava a movimentação: impede duas devoluções simultâneas
+        if not Movimentacao.objects.select_for_update().filter(
+            pk=self.object.pk, data_devolucao__isnull=True
+        ).exists():
+            messages.warning(self.request, "Esta movimentação já foi devolvida.")
+            item = self.object.ferramenta or self.object.mala
+            return redirect(item.get_absolute_url())
 
-        movimentacao = form.save(commit=False)
-        movimentacao.data_devolucao = timezone.now()
-        movimentacao.recebido_por = self.request.user
-        movimentacao.save()
+        mov = form.save(commit=False)
+        mov.data_devolucao = timezone.now()
+        mov.recebido_por = self.request.user
+        mov.save()
 
-        item = movimentacao.ferramenta or movimentacao.mala
-
-        assinatura, _ = AssinaturaMovimentacao.objects.get_or_create(
-            movimentacao=movimentacao,
-            tipo=AssinaturaMovimentacao.Tipo.DEVOLUCAO,
-        )
         try:
-            assinatura.salvar_assinatura(
-                assinatura_base64=assinatura_base64,
-                ip=self.request.META.get('REMOTE_ADDR'),
+            ass, _ = AssinaturaMovimentacao.objects.get_or_create(
+                movimentacao=mov, tipo=AssinaturaMovimentacao.Tipo.DEVOLUCAO,
             )
+            ass.salvar_assinatura(assinatura_base64=form.cleaned_data['assinatura_base64'],
+                                  ip=_client_ip(self.request))
         except ValidationError as e:
             transaction.set_rollback(True)
-            form.add_error(None, str(e))
+            form.add_error(None, e.messages)
             return self.form_invalid(form)
 
-        item.status = 'disponivel'
+        item = mov.ferramenta or mov.mala
+        item.status = item.Status.DISPONIVEL
         item.save(update_fields=['status'])
 
         self._log_atividade(
             tipo=Atividade.TipoAtividade.DEVOLUCAO,
             descricao=f"Devolvido, recebido por {self.request.user}.",
-            ferramenta=movimentacao.ferramenta,
-            mala=movimentacao.mala,
+            ferramenta=mov.ferramenta, mala=mov.mala,
         )
-
         messages.success(self.request, "Devolução registrada com sucesso.")
-        self.object = movimentacao
         return redirect(item.get_absolute_url())
-
-
 
 # =============================================================================
 # IMPORTAÇÃO E UTILITÁRIOS
@@ -799,7 +900,7 @@ class ImportarFerramentasView(LoginRequiredMixin, AppPermissionMixin, FormView):
     template_name = 'ferramentas/importar_ferramentas.html'
     form_class = UploadFileForm
     success_url = reverse_lazy('ferramentas:ferramenta_list')
-    permission_required = 'ferramentas.view_importarFerramentas'
+    permission_required = 'ferramentas.importar_ferramenta'
 
     def form_valid(self, form):
         file = form.cleaned_data['file']
@@ -1022,6 +1123,7 @@ class TermoDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMi
     model = TermoDeResponsabilidade
     template_name = 'ferramentas/termo_detail.html'
     context_object_name = 'termo'
+    
 
     def get_queryset(self):
         return super().get_queryset().prefetch_related(
@@ -1034,6 +1136,7 @@ class TermoDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMi
         termo = self.object
         context['pode_reverter'] = termo.pode_reverter
         context['titulo_pagina'] = f"Termo de Responsabilidade #{termo.pk}"
+        context['itens'] = self.object.itens.select_related('ferramenta', 'mala')
 
         # ✅ Busca token remoto pendente e válido (mesma lógica do EnviarLinkAssinaturaView)
         link_assinatura = None
@@ -1066,6 +1169,14 @@ class CriarTermoResponsabilidadeView(LoginRequiredMixin, AppPermissionMixin, Vie
         context['malas'] = MalaFerramentas.objects.for_request(self.request).filter(
             status=MalaFerramentas.Status.DISPONIVEL
         )
+        ferramentas_qs = context['form'].fields['ferramentas_selecionadas'].queryset
+        context['ferramentas_meta'] = {
+            str(f.pk): {
+                'localizacao': f.localizacao_padrao or '',
+                'patrimonio': f.patrimonio or '',
+            }
+            for f in ferramentas_qs
+}
         return context
 
     def get_success_url(self):
@@ -1386,7 +1497,7 @@ class DownloadTermosLoteView(LoginRequiredMixin, AppPermissionMixin, View):
         termos_ids = request.POST.getlist('termo_ids')
         if not termos_ids:
             messages.warning(request, "Nenhum termo selecionado.")
-            return redirect('ferramentas:termoderesponsabilidade_list')
+            return redirect('ferramentas:termo_list')
 
         qs = TermoDeResponsabilidade.objects.for_request(request).filter(pk__in=termos_ids)
         logo_base64 = get_logo_base64()  # ✅ calcula uma vez, fora do loop
