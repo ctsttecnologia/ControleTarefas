@@ -1,3 +1,4 @@
+
 <!--  suprimentos/templates/suprimentos/solicitacao_detail -->
 {% extends "suprimentos/base_suprimentos.html" %}
 
@@ -5,106 +6,89 @@
 
 {# ───────────────────────── CABEÇALHO ───────────────────────── #}
 <div class="sup-page-head">
-    <h2 class="sup-page-title mb-1">
-      <i class="bi bi-clipboard-check me-2"></i>Solicitação {{ solicitacao.numero }}
-    </h2>
-    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
-      <span class="badge bg-light text-dark badge-status fs-6"> {{ solicitacao.get_status_display }}</span>
-      <a href="{{ solicitacao.pedido.get_absolute_url }}" class="btn btn-outline-secundary fw-semibold">
-        <i class="bi bi-arrow-left-circle"></i> Voltar ao Pedido
-      </a>
-      <a href="{% url 'suprimentos:dashboard' %}" class="btn btn-outline-secundary fw-semibold">
-          <i class="bi bi-speedometer me-2"></i> Painel
-      </a>
-    </div>
+  <h2 class="sup-page-title mb-1">
+    <i class="bi bi-clipboard-check me-2"></i>Solicitação {{ solicitacao.numero }}
+  </h2>
+  <div class="sup-page-actions d-flex align-items-center flex-wrap gap-2">
+    <span class="badge bg-{{ solicitacao.status_badge_class }} badge-status fs-6">{{ solicitacao.get_status_display }}</span>
+    <a href="{{ solicitacao.pedido.get_absolute_url }}" class="btn btn-outline-secondary fw-semibold">
+      <i class="bi bi-arrow-left-circle me-1"></i>Voltar ao Pedido
+    </a>
+    <a href="{% url 'suprimentos:dashboard' %}" class="btn btn-outline-secondary fw-semibold">
+      <i class="bi bi-speedometer me-2"></i>Painel
+    </a>
+  </div>
 </div>
-  <small class="opacity-75">
-        Origem: Pedido {{ solicitacao.pedido.numero }}<br>{{ solicitacao.pedido.contrato }}
-  </small>
-  <small class="opacity-75"> {{ solicitacao.pedido.contrato }}</small>
+<small class="opacity-75">
+  Origem: Pedido {{ solicitacao.pedido.numero }}<br>{{ solicitacao.contrato }}
+</small>
 <hr>
 
 {# ───── Navegação entre etapas ───── #}
-<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3 pt-3 border-top border-light border-opacity-25">
-    <div class="d-flex gap-2 flex-wrap">
+{% if nav_aprovacao or pc_gerado %}
+<div class="d-flex gap-2 flex-wrap mb-3">
+  {% if nav_aprovacao %}
+    <a href="{% url 'suprimentos:cotacao_aprovar' solicitacao.pk %}" class="btn btn-light btn-sm">
+      <i class="bi bi-check2-square"></i> Aprovação
+    </a>
+  {% endif %}
 
-      {% if nav_cotacao %}
-        <a href="{% url 'suprimentos:solicitacao_detalhe' solicitacao.pk %}"
-           class="btn btn-light btn-sm">
-          <i class="bi bi-search"></i> Cotação
+  {% if pc_gerado %}
+    {% with pcs=pedidos_compra %}
+      {% if pcs|length == 1 %}
+        <a href="{{ pcs.0.get_absolute_url }}" class="btn btn-light btn-sm fw-semibold">
+          <i class="bi bi-cart-check"></i> Ver Pedido de Compra <i class="bi bi-arrow-right-circle ms-1"></i>
         </a>
+      {% elif pcs|length > 1 %}
+        <div class="dropdown">
+          <button class="btn btn-light btn-sm fw-semibold dropdown-toggle" type="button"
+                  data-bs-toggle="dropdown" aria-expanded="false">
+            <i class="bi bi-cart-check"></i> Pedidos de Compra
+            <span class="badge bg-primary rounded-pill ms-1">{{ pcs|length }}</span>
+          </button>
+          <ul class="dropdown-menu shadow">
+            {% for pc in pcs %}
+            <li>
+              <a class="dropdown-item d-flex justify-content-between align-items-center gap-3" href="{{ pc.get_absolute_url }}">
+                <span>
+                  <i class="bi bi-cart-check me-1 text-success"></i><strong>{{ pc.numero }}</strong>
+                  <small class="text-muted d-block ms-4">{{ pc.fornecedor.nome_fantasia|default:"—" }}</small>
+                </span>
+                {% if pc.valor_total %}
+                <span class="badge bg-light text-dark border">R$ {{ pc.valor_total|floatformat:2 }}</span>
+                {% endif %}
+              </a>
+            </li>
+            {% endfor %}
+          </ul>
+        </div>
       {% endif %}
+    {% endwith %}
+  {% endif %}
+</div>
+{% endif %}
 
-      {% if nav_aprovacao %}
-        <a href="{% url 'suprimentos:cotacao_aprovar' solicitacao.pk %}"
-           class="btn btn-light btn-sm">
-          <i class="bi bi-check2-square"></i> Aprovação
-        </a>
-      {% endif %}
-
-      {% if pc_gerado %}
-        {% with pcs=pedidos_compra %}
-          {% if pcs|length == 1 %}
-            <a href="{{ pcs.0.get_absolute_url }}" class="btn btn-light btn-sm fw-semibold">
-              <i class="bi bi-cart-check"></i> Ver Pedido de Compra
-              <i class="bi bi-arrow-right-circle ms-1"></i>
-            </a>
-          {% elif pcs|length > 1 %}
-            <div class="dropdown">
-              <button class="btn btn-light btn-sm fw-semibold dropdown-toggle"
-                      type="button" data-bs-toggle="dropdown" aria-expanded="false">
-                <i class="bi bi-cart-check"></i> Pedidos de Compra
-                <span class="badge bg-primary rounded-pill ms-1">{{ pcs|length }}</span>
-              </button>
-              <ul class="dropdown-menu dropdown-menu-end shadow">
-                {% for pc in pcs %}
-                  <li>
-                    <a class="dropdown-item d-flex justify-content-between align-items-center gap-3"
-                       href="{{ pc.get_absolute_url }}">
-                      <span>
-                        <i class="bi bi-cart-check me-1 text-success"></i>
-                        <strong>{{ pc.numero }}</strong>
-                        <small class="text-muted d-block ms-4">{{ pc.fornecedor.nome_fantasia }}</small>
-                      </span>
-                      {% if pc.valor_total %}
-                        <span class="badge bg-light text-dark border">
-                          R$ {{ pc.valor_total|floatformat:2 }}
-                        </span>
-                      {% endif %}
-                    </a>
-                  </li>
-                {% endfor %}
-              </ul>
-            </div>
-          {% endif %}
-        {% endwith %}
-      {% endif %}
-
+{# ───────────────────────── STEPPER (model: solicitacao.timeline) ───────────────────────── #}
+<div class="card sup-card mb-4">
+  <div class="card-body">
+    <div class="stepper">
+      {% for etapa in solicitacao.timeline %}
+      <div class="step {{ etapa.estado }}">
+        <div class="dot">
+          {% if etapa.estado == 'done' %}<i class="bi bi-check-lg"></i>
+          {% elif etapa.estado == 'cancel' %}<i class="bi bi-x-lg"></i>
+          {% else %}{{ etapa.num }}{% endif %}
+        </div>
+        <div class="label">{{ etapa.label }}</div>
+      </div>
+      {% endfor %}
     </div>
   </div>
 </div>
 
-{# ───────────────────────── STEPPER ───────────────────────── #}
-<div class="card sup-card mb-4"><div class="card-body">
-  <div class="stepper">
-    <div class="step done">
-      <div class="dot"><i class="bi bi-check"></i></div>
-      <div class="label">Solicitação</div>
-    </div>
-    <div class="step {% if step_cotacao_done %}done{% elif step_cotacao_active %}active{% endif %}">
-      <div class="dot">2</div>
-      <div class="label">Cotação</div>
-    </div>
-    <div class="step {% if step_aprov_done %}done{% elif step_aprov_active %}active{% endif %}">
-      <div class="dot">3</div>
-      <div class="label">Aprovação</div>
-    </div>
-    <div class="step {% if step_pc_done %}done{% elif step_pc_active %}active{% endif %}">
-      <div class="dot">4</div>
-      <div class="label">Pedido de Compra</div>
-    </div>
-  </div>
-</div></div>
+{% if solicitacao.status == 'CANCELADO' and solicitacao.motivo_cancelamento %}
+<div class="alert alert-dark small"><strong>Cancelada:</strong> {{ solicitacao.motivo_cancelamento }}</div>
+{% endif %}
 
 <div class="row g-4">
   {# ══════════════ COLUNA PRINCIPAL ══════════════ #}
@@ -112,87 +96,72 @@
 
     {# ───── Itens & cotações ───── #}
     <div class="card sup-card mb-4">
-      <div class="card-header bg-white fw-semibold">
-        <i class="bi bi-list-ul me-1"></i> Itens de Cotações
+      <div class="card-header bg-white fw-semibold d-flex justify-content-between">
+        <span><i class="bi bi-list-ul me-1"></i> Itens e Cotações</span>
+        <span class="badge bg-primary">{{ itens|length }} item(ns)</span>
       </div>
       <div class="table-responsive">
         <table class="table table-sup mb-0 align-middle">
-          <thead>
-            <tr>
-              <th>Material</th>
-              <th class="text-center">Qtd</th>
-              <th>Cotações</th>
-              <th class="text-end">Menor V. Unit.</th>
-              <th class="text-end">Total</th>
-            </tr>
-          </thead>
+          <thead><tr>
+            <th>Material</th>
+            <th class="text-center">Qtd</th>
+            <th>Cotações</th>
+            <th class="text-end">Menor V. Unit.</th>
+            <th class="text-end">Total</th>
+          </tr></thead>
           <tbody>
             {% for item in itens %}
+            {% with menor=item.menor_cotacao cotacoes=item.cotacoes.all %}
             <tr>
               <td>
                 {{ item.material.descricao }}<br>
                 <small class="text-muted">{{ item.material.codigo }}</small>
               </td>
-              <td class="text-center">
-                {{ item.quantidade }} {{ item.material.get_unidade_display }}
-              </td>
+              <td class="text-center text-nowrap">{{ item.quantidade }} {{ item.material.get_unidade_display }}</td>
               <td>
-                {% with cotacoes=item.cotacoes.all %}
-                  {% if cotacoes %}
-                    <ul class="list-unstyled mb-0 small">
-                      {% for c in cotacoes %}
-                        <li class="d-flex justify-content-between gap-2 {% if c.is_menor_preco %}fw-bold text-success{% endif %}">
-                          <span>
-                            {% if c.is_menor_preco %}<i class="bi bi-star-fill text-warning"></i>{% endif %}
-                            {{ c.fornecedor.nome_fantasia }}
-                          </span>
-                          <span class="text-nowrap">
-                            R$ {{ c.valor_unitario|floatformat:2 }}
-                            {% if pode_cotar %}
-                              <form method="post" action="{% url 'suprimentos:cotacao_excluir' c.pk %}"
-                                    class="d-inline" onsubmit="return confirm('Excluir esta cotação?');">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-link btn-sm text-danger p-0 align-baseline">
-                                  excluir
-                                </button>
-                              </form>
-                            {% endif %}
-                          </span>
-                        </li>
-                      {% endfor %}
-                    </ul>
-                  {% else %}
-                    <span class="text-muted small">Sem cotações</span>
-                  {% endif %}
-                {% endwith %}
-              </td>
-              <td class="text-end">
-                {% if item.menor_cotacao %}
-                  R$ {{ item.menor_cotacao.valor_unitario|floatformat:2 }}
+                {% if cotacoes %}
+                  <ul class="list-unstyled mb-0 small">
+                    {% for c in cotacoes %}
+                    <li class="d-flex justify-content-between gap-2 {% if c.is_menor_preco %}fw-bold text-success{% endif %}">
+                      <span>
+                        {% if c.is_menor_preco %}<i class="bi bi-star-fill text-warning"></i>{% endif %}
+                        {{ c.fornecedor.nome_fantasia }}
+                      </span>
+                      <span class="text-nowrap">
+                        R$ {{ c.valor_unitario|floatformat:2 }}
+                        {% if pode_cotar %}
+                        <form method="post" action="{% url 'suprimentos:cotacao_excluir' c.pk %}"
+                              class="d-inline" onsubmit="return confirm('Excluir esta cotação?');">
+                          {% csrf_token %}
+                          <button type="submit" class="btn btn-link btn-sm text-danger p-0 align-baseline" title="Excluir">
+                            <i class="bi bi-trash"></i>
+                          </button>
+                        </form>
+                        {% endif %}
+                      </span>
+                    </li>
+                    {% endfor %}
+                  </ul>
                 {% else %}
-                  <span class="text-muted">—</span>
+                  <span class="text-muted small">Sem cotações</span>
                 {% endif %}
               </td>
+              <td class="text-end">
+                {% if menor %}R$ {{ menor.valor_unitario|floatformat:2 }}{% else %}<span class="text-muted">—</span>{% endif %}
+              </td>
               <td class="text-end fw-semibold">
-                {% if item.menor_cotacao %}
-                  R$ {{ item.menor_cotacao.valor_total|floatformat:2 }}
-                {% else %}—{% endif %}
+                {% if menor %}R$ {{ menor.valor_total|floatformat:2 }}{% else %}<span class="text-muted">—</span>{% endif %}
               </td>
             </tr>
+            {% endwith %}
             {% empty %}
-            <tr>
-              <td colspan="5" class="text-center text-muted py-3">
-                Nenhum item nesta solicitação.
-              </td>
-            </tr>
+            <tr><td colspan="5" class="text-center text-muted py-3">Nenhum item nesta solicitação.</td></tr>
             {% endfor %}
           </tbody>
           <tfoot>
             <tr class="table-light">
               <td colspan="4" class="text-end fw-bold">TOTAL COTADO (menor preço)</td>
-              <td class="text-end fw-bold text-primary">
-                R$ {{ solicitacao.valor_cotado|default:0|floatformat:2 }}
-              </td>
+              <td class="text-end fw-bold text-primary">R$ {{ solicitacao.valor_cotado|floatformat:2 }}</td>
             </tr>
           </tfoot>
         </table>
@@ -207,13 +176,11 @@
       </div>
       <div class="table-responsive">
         <table class="table table-sup mb-0">
-          <thead>
-            <tr>
-              <th>Fornecedor</th>
-              <th class="text-center">Itens cotados</th>
-              <th class="text-end">Valor Total</th>
-            </tr>
-          </thead>
+          <thead><tr>
+            <th>Fornecedor</th>
+            <th class="text-center">Itens cotados</th>
+            <th class="text-end">Valor Total</th>
+          </tr></thead>
           <tbody>
             {% for linha in comparativo %}
             <tr>
@@ -239,21 +206,24 @@
       <dl class="row mb-0 small">
         <dt class="col-5">Solicitante</dt>
         <dd class="col-7">{% firstof solicitacao.solicitante.get_full_name solicitacao.solicitante.username "—" %}</dd>
-
         <dt class="col-5">Comprador</dt>
         <dd class="col-7">{% firstof solicitacao.comprador.get_full_name solicitacao.comprador.username "—" %}</dd>
-
-        <dt class="col-5">Aprovador Cotação</dt>
+        <dt class="col-5">Aprov. Cotação</dt>
         <dd class="col-7">{% firstof solicitacao.aprovador_cotacao.get_full_name solicitacao.aprovador_cotacao.username "—" %}</dd>
-
         <dt class="col-5">Criada em</dt>
         <dd class="col-7">{{ solicitacao.criado_em|date:"d/m/Y H:i" }}</dd>
-
+        <dt class="col-5">Data Necessária</dt>
+        <dd class="col-7">{{ solicitacao.data_necessaria|date:"d/m/Y"|default:"—" }}</dd>
+        <dt class="col-5">Dias em aberto</dt>
+        <dd class="col-7">{{ solicitacao.dias_em_aberto }}</dd>
         <dt class="col-5">V. Estimado</dt>
-        <dd class="col-7">R$ {{ solicitacao.valor_estimado|default:0|floatformat:2 }}</dd>
-
+        <dd class="col-7">R$ {{ solicitacao.valor_estimado|floatformat:2 }}</dd>
         <dt class="col-5">V. Cotado</dt>
-        <dd class="col-7">R$ {{ solicitacao.valor_cotado|default:0|floatformat:2 }}</dd>
+        <dd class="col-7">R$ {{ solicitacao.valor_cotado|floatformat:2 }}</dd>
+        {% if solicitacao.data_entrega_efetiva %}
+        <dt class="col-5">Entregue em</dt>
+        <dd class="col-7">{{ solicitacao.data_entrega_efetiva|date:"d/m/Y" }}</dd>
+        {% endif %}
       </dl>
     </div></div>
 
@@ -263,17 +233,18 @@
       <h6 class="fw-bold text-uppercase text-muted small mb-1">Ações</h6>
 
       {% if pode_cotar %}
+        <a href="{% url 'suprimentos:solicitacao_montar_cotacao' solicitacao.pk %}" class="btn btn-outline-danger">
+          <i class="bi bi-file-earmark-pdf"></i> Montar Arquivo de Cotação
+        </a>
         <a href="{% url 'suprimentos:cotacao_adicionar' solicitacao.pk %}" class="btn btn-primary">
           <i class="bi bi-search"></i> Lançar Cotação de Fornecedor
         </a>
       {% endif %}
 
       {% if pode_enviar_aprovacao %}
-        <form method="post" action="{% url 'suprimentos:solicitacao_enviar_aprovacao' solicitacao.pk %}">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-primary">
-                Enviar para aprovação
-            </button>
+        <form method="post" action="{% url 'suprimentos:solicitacao_enviar_aprovacao' solicitacao.pk %}" class="d-grid">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-warning"><i class="bi bi-send"></i> Enviar para Aprovação</button>
         </form>
       {% endif %}
 
@@ -301,29 +272,23 @@
         {% for cot in anexos_cotacao %}
         <li class="list-group-item py-3">
           <div class="d-flex justify-content-between align-items-center gap-2">
-            <div class="d-flex gap-2 min-w-0 flex-grow-1">
+            <div class="d-flex gap-2 flex-grow-1" style="min-width:0">
               <i class="bi bi-file-earmark-pdf text-danger fs-4 lh-1 flex-shrink-0"></i>
-              <div class="min-w-0">
+              <div style="min-width:0">
                 <a href="{{ cot.anexo_cotacao.url }}" target="_blank" rel="noopener"
                    class="d-block text-decoration-none fw-medium text-truncate"
-                   title="{{ cot.fornecedor.nome_fantasia }}">
-                  {{ cot.fornecedor.nome_fantasia }}
-                </a>
-                <small class="d-block text-muted text-truncate">
-                  {{ cot.anexo_cotacao.name|cut:"cotacoes/" }}
-                </small>
+                   title="{{ cot.fornecedor.nome_fantasia }}">{{ cot.fornecedor.nome_fantasia }}</a>
+                <small class="d-block text-muted text-truncate">{{ cot.anexo_cotacao.name|cut:"cotacoes/" }}</small>
               </div>
             </div>
-            <a href="{{ cot.anexo_cotacao.url }}" download
-               class="btn btn-sm btn-outline-secondary flex-shrink-0" title="Baixar">
+            <a href="{{ cot.anexo_cotacao.url }}" download class="btn btn-sm btn-outline-secondary flex-shrink-0" title="Baixar">
               <i class="bi bi-download"></i>
             </a>
           </div>
         </li>
         {% empty %}
         <li class="list-group-item text-muted small text-center py-4">
-          <i class="bi bi-inbox d-block fs-3 mb-1 opacity-50"></i>
-          Nenhum anexo de cotação
+          <i class="bi bi-inbox d-block fs-3 mb-1 opacity-50"></i>Nenhum anexo de cotação
         </li>
         {% endfor %}
       </ul>
@@ -334,16 +299,12 @@
 
 {# ───────────────────────── HISTÓRICO ───────────────────────── #}
 <div class="card sup-card">
-  <div class="card-header bg-white fw-semibold">
-    <i class="bi bi-clock-history me-1"></i> Histórico
-  </div>
+  <div class="card-header bg-white fw-semibold"><i class="bi bi-clock-history me-1"></i> Histórico</div>
   <ul class="list-group list-group-flush">
     {% for h in historico %}
-    <li class="list-group-item d-flex justify-content-between">
+    <li class="list-group-item d-flex justify-content-between gap-2">
       <span>{{ h.descricao }}</span>
-      <small class="text-muted">
-        {{ h.responsavel|default:"—" }} · {{ h.criado_em|date:"d/m/Y H:i" }}
-      </small>
+      <small class="text-muted text-nowrap">{{ h.responsavel|default:"—" }} · {{ h.criado_em|date:"d/m/Y H:i" }}</small>
     </li>
     {% empty %}
     <li class="list-group-item text-muted small">Sem registros.</li>
@@ -352,3 +313,5 @@
 </div>
 
 {% endblock %}
+
+

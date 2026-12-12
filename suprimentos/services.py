@@ -16,13 +16,13 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
-from ferramentas.models import Ferramenta as FerramentaModel
 from seguranca_trabalho.models import Equipamento
 from suprimentos.models import (
     Material, CategoriaMaterial, TipoMaterial, UnidadeMedida,
 )
 from tributacao.models import CFOP, NCM, GrupoTributario
 from suprimentos.models import PedidoCompra
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -521,3 +521,31 @@ def gerar_solicitacoes_do_pedido(pedido):
     from .signals import _gerar_solicitacoes_do_pedido as _impl
     return _impl(pedido)
 
+def criar_ferramenta_from_material(material, filial, localizacao=""):
+    """Cria a Ferramenta vinculada (pendente de patrimônio)."""
+    from ferramentas.models import Ferramenta as FerramentaModel
+    if material.ferramentas.exists():
+        return material.ferramentas.first()
+    
+    return FerramentaModel.objects.create(
+        nome=material.descricao[:100],
+        codigo_identificacao=material.codigo,   # único
+        fabricante_marca=(material.marca or "")[:50],
+        localizacao_padrao=localizacao or "A definir",
+        data_aquisicao=timezone.localdate(),
+        valor_aquisicao=material.valor_unitario,
+        status=FerramentaModel.Status.PENDENTE_PATRIMONIO,
+        material=material,
+        filial=filial,
+    )
+
+@transaction.atomic
+def sincronizar_material(material, filial, form=None):
+    if material.classificacao == "EPI" and not material.equipamento_epi_id and form:
+        criar_equipamento_epi_from_form(material, form, filial)
+    elif material.classificacao == "FERRAMENTA":
+        if material.controle != "PATRIMONIO":
+            material.controle = "PATRIMONIO"
+            material.save(update_fields=["controle"])
+        loc = form.cleaned_data.get("ferr_localizacao", "") if form else ""
+        criar_ferramenta_from_material(material, filial, loc)

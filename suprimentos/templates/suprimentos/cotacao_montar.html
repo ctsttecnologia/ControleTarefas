@@ -1,0 +1,92 @@
+
+{% extends "suprimentos/base_suprimentos.html" %}
+{% block sup_content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h2 class="sup-page-title mb-0">
+    <i class="bi bi-file-earmark-pdf me-2"></i>Montar Cotação — {{ solicitacao.numero }}
+  </h2>
+  <div class="d-flex gap-2">
+    <a href="?slots={{ qtd_slots|add:1 }}" class="btn btn-outline-primary btn-sm">
+      <i class="bi bi-plus-circle"></i> Fornecedor
+    </a>
+    <a href="{{ solicitacao.get_absolute_url }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left"></i> Voltar
+    </a>
+  </div>
+</div>
+
+<form method="post" target="_blank">
+  {% csrf_token %}
+  <input type="hidden" name="slots" value="{{ qtd_slots }}">
+
+  <div class="card sup-card mb-3">
+    <div class="table-responsive">
+      <table class="table table-sup mb-0 align-middle">
+        <thead>
+          <tr>
+            <th>Material</th>
+            <th class="text-center">Qtd</th>
+            {% for n in slots %}
+            <th class="text-center" style="min-width:220px">
+              <select name="fornecedor_{{ n }}" class="form-select form-select-sm mb-1">
+                <option value="">Fornecedor {{ n }}…</option>
+                {% for f in fornecedores %}
+                  <option value="{{ f.pk }}">{{ f.nome_fantasia }}</option>
+                {% endfor %}
+              </select>
+              <div class="form-check d-inline-block small">
+                <input class="form-check-input marcar-todos" type="checkbox" data-slot="{{ n }}" id="all{{ n }}">
+                <label class="form-check-label" for="all{{ n }}">todos</label>
+              </div>
+            </th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in itens %}
+          <tr>
+            <td>{{ item.material.descricao }}<br><small class="text-muted">{{ item.material.codigo }}</small></td>
+            <td class="text-center">{{ item.quantidade }} {{ item.material.get_unidade_display }}</td>
+            {% for n in slots %}
+            <td class="text-center">
+              <input type="checkbox" class="form-check-input item-slot-{{ n }}"
+                     name="itens_{{ n }}" value="{{ item.pk }}">
+            </td>
+            {% endfor %}
+          </tr>
+          {% empty %}
+          <tr><td colspan="10" class="text-center text-muted py-3">Nenhum item.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card sup-card mb-3"><div class="card-body row g-3">
+    <div class="col-md-4">
+      <label class="form-label">Responder até</label>
+      <input type="date" name="prazo_resposta" class="form-control">
+    </div>
+    <div class="col-md-8">
+      <label class="form-label">Observações ao fornecedor</label>
+      <textarea name="observacoes" rows="2" class="form-control"></textarea>
+    </div>
+  </div></div>
+
+  <div class="d-flex gap-2 justify-content-end">
+    <button name="acao" value="preview" class="btn btn-outline-secondary">
+      <i class="bi bi-eye"></i> Pré-visualizar
+    </button>
+    <button name="acao" value="pdf" class="btn btn-danger">
+      <i class="bi bi-file-earmark-pdf"></i> Gerar PDF
+    </button>
+  </div>
+</form>
+
+<script>
+document.querySelectorAll(".marcar-todos").forEach(chk =>
+  chk.addEventListener("change", () =>
+    document.querySelectorAll(".item-slot-" + chk.dataset.slot)
+      .forEach(c => c.checked = chk.checked)));
+</script>
+{% endblock %}

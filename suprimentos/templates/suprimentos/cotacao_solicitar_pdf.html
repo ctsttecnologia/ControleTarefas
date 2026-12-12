@@ -1,0 +1,69 @@
+
+<!DOCTYPE html>
+<html lang="pt-br"><head><meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 15mm; @bottom-right { content: "Página " counter(page) " de " counter(pages); font-size: 8pt; } }
+  body { font-family: Arial, sans-serif; font-size: 10pt; color: #222; }
+  .pagina { page-break-after: always; }
+  .pagina:last-child { page-break-after: auto; }
+  h1 { font-size: 15pt; color: #0d6efd; margin: 0 0 4px; }
+  .box { border: 1px solid #ccc; padding: 8px; margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border: 1px solid #999; padding: 5px; }
+  th { background: #0d6efd; color: #fff; font-size: 9pt; }
+  .r { text-align: right; } .c { text-align: center; }
+  .branco { height: 18px; }
+  .assin { margin-top: 30px; display: flex; justify-content: space-between; }
+</style></head>
+<body>
+{% for g in grupos %}
+<div class="pagina">
+  <h1>SOLICITAÇÃO DE COTAÇÃO</h1>
+  
+  <small>{{ solicitacao.numero }} · Emitido em {{ emitido_em|date:"d/m/Y H:i" }}</small>
+
+  <div class="box">
+    <strong>Fornecedor:</strong> {{ g.fornecedor.razao_social|default:g.fornecedor.nome_fantasia }}<br>
+    <strong>CNPJ:</strong> {{ g.fornecedor.cnpj|default:"—" }} ·
+    <strong>Contato:</strong> {{ g.fornecedor.contato|default:"—" }} ·
+    {{ g.fornecedor.email|default:"" }} {{ g.fornecedor.telefone|default:"" }}
+  </div>
+  <div class="box">
+    <strong>Obra/Contrato:</strong> {{ solicitacao.contrato }}<br>
+    <strong>Entrega necessária:</strong> {{ solicitacao.data_necessaria|date:"d/m/Y"|default:"—" }}
+    {% if prazo_resposta %} · <strong>Responder até:</strong> {{ prazo_resposta }}{% endif %}
+  </div>
+
+  <table>
+    <thead><tr>
+      <th>#</th><th>Código</th><th>Descrição</th><th>Un</th><th>Qtd</th>
+      <th>V. Unit. (R$)</th><th>Total (R$)</th>
+    </tr></thead>
+    <tbody>
+      {% for i in g.itens %}
+      <tr>
+        <td class="c">{{ forloop.counter }}</td>
+        <td>{{ i.material.codigo }}</td>
+        <td>{{ i.material.descricao }}{% if i.material.marca %} — {{ i.material.marca }}{% endif %}</td>
+        <td class="c">{{ i.material.get_unidade_display }}</td>
+        <td class="r">{{ i.quantidade }}</td>
+        <td class="branco"></td><td></td>
+      </tr>
+      {% endfor %}
+      <tr><td colspan="6" class="r"><strong>TOTAL</strong></td><td></td></tr>
+    </tbody>
+  </table>
+
+  <div class="box" style="margin-top:10px">
+    Prazo de entrega (dias): ________ · Condição de pagamento: ______________ ·
+    Validade da proposta: ____/____/______ · Frete: ( ) CIF ( ) FOB
+  </div>
+  {% if observacoes %}<div class="box"><strong>Obs.:</strong> {{ observacoes|linebreaksbr }}</div>{% endif %}
+
+  <div class="assin">
+    <span>Comprador: {% firstof usuario.get_full_name usuario.username %}</span>
+    <span>__________________________<br>Assinatura/Carimbo do fornecedor</span>
+  </div>
+</div>
+{% endfor %}
+</body></html>

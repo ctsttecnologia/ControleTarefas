@@ -5,8 +5,7 @@ from django.forms import inlineformset_factory
 
 from .models import (
     Parceiro, Material, Contrato,
-    Pedido, ItemPedido,
-    SolicitacaoCompra, ItemSolicitacao, Cotacao,
+    Pedido, ItemPedido, Cotacao,
     PedidoCompra, ItemPedidoCompra,
 )
 from decimal import Decimal
@@ -18,7 +17,7 @@ from django import forms
 from django.forms import ModelForm
 from logradouro.models import Logradouro
 from suprimentos.utils import validar_cnpj
-
+from suprimentos.models import Parceiro
 
 # ═════════════════════════════════════════════════════════════
 # MIXIN — aplica classes Bootstrap automaticamente
@@ -387,13 +386,22 @@ class MaterialForm(forms.ModelForm):
        (que injeta `form.instance.filial_id`). Este form NÃO atribui
        `self.instance.filial`, evitando dupla escrita conflitante.
     """
+    # EPI
+    epi_modelo = forms.CharField(required=False, max_length=100)
+    epi_fabricante = forms.ModelChoiceField(
+        queryset=Parceiro.objects.filter(eh_fabricante=True, ativo=True),
+        required=False, widget=forms.Select(attrs={"class": "form-select"}))
+    epi_ca = forms.CharField(required=False, max_length=50)
+    epi_vida_util_dias = forms.IntegerField(required=False, min_value=1)
+    # Ferramenta
+    ferr_localizacao = forms.CharField(required=False, max_length=100)
 
     class Meta:
         model = Material
         fields = [
-            "descricao", "classificacao", "tipo", "marca",
-            "unidade", "valor_unitario", "ncm", "grupo_tributario",
-            "equipamento_epi", "ativo",
+            "descricao", "classificacao", "tipo", "marca", "unidade",
+            "valor_unitario", "ncm", "grupo_tributario",
+            "equipamento_epi", "controle", "ativo",
         ]
         widgets = {
             "descricao": forms.TextInput(attrs={"class": "form-control"}),
@@ -417,7 +425,15 @@ class MaterialForm(forms.ModelForm):
         cleaned = super().clean()
         descricao = (cleaned.get("descricao") or "").strip()
         marca = (cleaned.get("marca") or "").strip()
+        classif = cleaned.get("classificacao")
 
+        if classif == "EPI" and not cleaned.get("equipamento_epi"):
+            for f in ("epi_fabricante", "epi_vida_util_dias"):
+                if not cleaned.get(f):
+                    self.add_error(f, "Obrigatório para criar o EPI no SST.")
+        if classif == "FERRAMENTA":
+            cleaned["controle"] = "PATRIMONIO"  # exigido pelo FK em Ferramenta
+    
         # Validação de unicidade ESCOPADA por filial (descrição + marca)
         if descricao:
             qs = Material.objects.filter(

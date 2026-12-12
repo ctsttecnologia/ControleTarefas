@@ -14,7 +14,7 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
-
+from django.template.loader import render_to_string
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.messages.views import SuccessMessageMixin
@@ -31,7 +31,7 @@ from django.views.decorators.http import require_POST
 from django.views.generic import (
     CreateView, DeleteView, DetailView, ListView, TemplateView, UpdateView, View,
 )
-
+from .services import sincronizar_material
 from core.mixins import (
     AppPermissionMixin, FilialCreateMixin, RequireActiveFilialMixin,
     ViewFilialScopedMixin, escopo_filial, get_object_filial,
@@ -64,7 +64,7 @@ PC_FINALIZADOS = (
     PedidoCompra.StatusPC.CANCELADO,
 )
 
-
+SLOTS_FORNECEDOR = 2  # fornecedor 1 e fornecedor 2 (aceita ?slots=3)
 
 def _carregar_servico_recebimento():
     """Importa o serviço sob demanda para não falhar ao carregar as views."""
@@ -388,6 +388,67 @@ def pedido_aprovar(request, pk):
         "pedido": pedido, "form": form, "itens": pedido.itens.select_related("material"),
     })
 
+@login_required
+@permission_required("suprimentos.pode_cotar", raise_exception=True)
+def solicitacao_montar_cotacao(request, pk):
+    """Seleciona itens por fornecedor e gera o PDF de pedido de cotação."""
+    sol = _sol(request, pk, SolicitacaoCompra.objects.select_related("contrato", "filial"))
+    itens = list(sol.itens.select_related("material")
+                 .exclude(status=ItemSolicitacao.StatusItem.CANCELADO))
+    fornecedores = escopo_filial(
+        Parceiro.objects.filter(eh_fornecedor=True, ativo=True), request
+    ).order_by("nome_fantasia")
+    try:
+        slots = max(1, min(int(request.GET.get("slots", SLOTS_FORNECEDOR)), 6))
+    except ValueError:
+        slots = SLOTS_FORNECEDOR
+
+    if request.method == "POST":
+        slots = int(request.POST.get("slots", slots))
+        grupos, usados = [], set()
+        for n in range(1, slots + 1):
+            fid = request.POST.get(f"fornecedor_{n}", "")
+            if not fid.isdigit() or fid in usados:
+                continue
+            forn = fornecedores.filter(pk=fid).first()
+            ids = {int(x) for x in request.POST.getlist(f"itens_{n}") if x.isdigit()}
+            sel = [i for i in itens if i.pk in ids]
+            if forn and sel:
+                usados.add(fid)
+                grupos.append({"fornecedor": forn, "itens": sel})
+
+        if not grupos:
+            messages.error(request, "Selecione um fornecedor e ao menos um item.")
+            return redirect(request.path)
+
+        ctx = {
+            "solicitacao": sol, "grupos": grupos, "emitido_em": timezone.now(),
+            "prazo_resposta": request.POST.get("prazo_resposta", ""),
+            "observacoes": request.POST.get("observacoes", "").strip(),
+            "usuario": request.user,
+        }
+        html = render_to_string("suprimentos/cotacao_solicitar_pdf.html", ctx, request=request)
+
+        if request.POST.get("acao") == "preview":
+            return HttpResponse(html)
+
+        from weasyprint import HTML
+        pdf = HTML(string=html, base_url=request.build_absolute_uri("/")).write_pdf()
+
+        _registrar_historico(
+            HistoricoSolicitacao.registrar, solicitacao=sol,
+            descricao="Pedido de cotação gerado (PDF): " + ", ".join(
+                f"{g['fornecedor'].nome_fantasia} ({len(g['itens'])} itens)" for g in grupos),
+            responsavel=request.user, status_anterior=sol.status, status_novo=sol.status,
+        )
+        resp = HttpResponse(pdf, content_type="application/pdf")
+        resp["Content-Disposition"] = f'inline; filename="cotacao_{sol.numero}.pdf"'
+        return resp
+
+    return render(request, "suprimentos/cotacao_montar.html", {
+        "solicitacao": sol, "itens": itens, "fornecedores": fornecedores,
+        "slots": range(1, slots + 1), "qtd_slots": slots,
+    })
 
 # ═════════════════════ 3. SOLICITAÇÃO ═════════════════════
 class SolicitacaoListView(SuprimentosMixin, ListView):
@@ -409,15 +470,69 @@ class SolicitacaoListView(SuprimentosMixin, ListView):
 
 
 class SolicitacaoDetailView(SuprimentosMixin, DetailView):
-    # 👉 corpo idêntico ao atual (fluxo, get_context_data, _montar_comparativo);
-    #    só muda a herança — o get_queryset abaixo já vem filtrado pela filial.
+    # corpo idêntico ao atual (fluxo, get_context_data, _montar_comparativo);
+    # só muda a herança — o get_queryset abaixo já vem filtrado pela filial.
     model = SolicitacaoCompra
     template_name = "suprimentos/solicitacao_detail.html"
     context_object_name = "solicitacao"
 
+    FLUXO = [
+        ("Solicitação", ()),
+        ("Cotação", ("COTACAO_ENVIADA", "EM_APROVACAO", "APROVADO", "ENVIAR_PEDIDO",
+                     "PEDIDO_GERADO", "EM_ENTREGA", "FINALIZADO")),
+        ("Aprovação", ("APROVADO", "ENVIAR_PEDIDO", "PEDIDO_GERADO", "EM_ENTREGA", "FINALIZADO")),
+        ("Pedido de Compra", ("PEDIDO_GERADO", "EM_ENTREGA", "FINALIZADO")),
+    ]
+
     def get_queryset(self):
         return super().get_queryset().select_related(
             "pedido", "pedido__contrato", "solicitante", "comprador", "aprovador_cotacao")
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        sol = self.object
+        itens = list(
+            sol.itens.select_related("material")
+            .prefetch_related("cotacoes__fornecedor")
+            .exclude(status=ItemSolicitacao.StatusItem.CANCELADO)
+        )
+        u, S = self.request.user, SolicitacaoCompra.StatusChoices
+        st = sol.status
+        em_cot = st in (S.FAZER_COTACAO, S.COTACAO_ENVIADA)
+        pcs = list(sol.pedidos_compra.select_related("fornecedor"))
+        total_cotado = Decimal("0.00")
+        for i in itens:
+            cots = list(i.cotacoes.all())
+            menor = min(cots, key=lambda c: c.valor_unitario, default=None)
+            i.lista_cotacoes = cots
+            i.menor_valor = menor.valor_unitario if menor else None
+            i.menor_total = menor.valor_total if menor else None
+            total_cotado += i.menor_total or Decimal("0.00")
+
+        ctx.update(
+            itens=itens,
+            total_cotado=total_cotado,
+            comparativo=_montar_comparativo(itens),
+            #fluxo=[{"label": l, "ok": i == 0 or sol.status in st}
+                   #for i, (l, st) in enumerate(self.FLUXO)],
+            historico=getattr(sol, "historico", None) and sol.historico.all(),
+            pode_cotar=em_cot and u.has_perm("suprimentos.pode_cotar"),
+            pode_enviar_aprovacao=st == S.COTACAO_ENVIADA and sol.todos_itens_cotados
+                                  and u.has_perm("suprimentos.pode_cotar"),
+            pode_aprovar_cotacao=st == S.EM_APROVACAO and u.has_perm("suprimentos.pode_aprovar_cotacao"),
+            pode_montar_pc=st in (S.APROVADO, S.ENVIAR_PEDIDO) and u.has_perm("suprimentos.pode_montar_pc"),
+            pedidos_compra=pcs, pc_gerado=bool(pcs),
+            nav_cotacao=True, nav_aprovacao=st == S.EM_APROVACAO,
+            anexos_cotacao=Cotacao.objects.filter(item_solicitacao__solicitacao=sol)
+                .exclude(anexo_cotacao="").exclude(anexo_cotacao__isnull=True)
+                .select_related("fornecedor"),
+            #step_cotacao_done=not em_cot, step_cotacao_active=em_cot,
+            #=st in (S.APROVADO, S.ENVIAR_PEDIDO, S.PEDIDO_GERADO, S.EM_ENTREGA, S.FINALIZADO),
+            #step_aprov_active=st == S.EM_APROVACAO,
+            #step_pc_done=st in (S.EM_ENTREGA, S.FINALIZADO),
+            #step_pc_active=st in (S.APROVADO, S.ENVIAR_PEDIDO, S.PEDIDO_GERADO),
+        )
+        return ctx
 
 
 @login_required
@@ -776,13 +891,13 @@ def cotacao_aprovar(request, pk):
                 )
         except SolicitacaoCompra.DoesNotExist:
             messages.error(request, "Solicitação não encontrada.")
-            return redirect("suprimentos:lista_solicitacoes")
+            return redirect("suprimentos:cotacao_aprovar", pk=sol.pk)
 
         messages.success(
             request,
             "✅ Cotações aprovadas dentro da verba. Monte os Pedidos de Compra.",
         )
-        return redirect("suprimentos:solicitacao_list")
+        return redirect("suprimentos:montar_pedido_compra", pk=sol.pk)
 
     # ═════════════════════════════════════════════════════════
     # GET — comparativo por fornecedor + painel de verba + saldos
@@ -829,11 +944,15 @@ def montar_pedido_compra(request, pk):
                     status=PedidoCompra.StatusPC.EMITIDO, data_emissao=timezone.now().date(),
                     criado_por=request.user, observacoes=obs)
                 ItemPedidoCompra.objects.bulk_create([
-                    ItemPedidoCompra(pedido_compra=pc, cotacao=i.cotacao_escolhida,
-                                     item_solicitacao=i, material=i.material,
-                                     quantidade=i.quantidade,
-                                     valor_unitario=i.cotacao_escolhida.valor_unitario)
+                    ItemPedidoCompra(
+                        pedido_compra=pc, cotacao=i.cotacao_escolhida,
+                        item_solicitacao=i, material=i.material,
+                        quantidade=i.quantidade,
+                        valor_unitario=i.cotacao_escolhida.valor_unitario,
+                        valor_total=i.quantidade * i.cotacao_escolhida.valor_unitario,  # ✅
+                    )
                     for i in g["itens"]])
+
                 pc.recalcular_total()
                 pcs.append(pc)
 
@@ -956,10 +1075,11 @@ def pc_acompanhar_entrega(request, pk):
     itens = list(pc.itens.select_related("material"))
 
     if request.method == "POST":
+        print("POST:", dict(request.POST))
         form = EntregaPedidoCompraForm(request.POST, request.FILES, instance=pc)
 
         if form.is_valid():
-            # 🔒 Lock + revalidação sob trava
+            # Lock + revalidação sob trava
             pc_locked = (
                 PedidoCompra.objects
                 .select_for_update()
@@ -1640,12 +1760,24 @@ class MaterialListView(RequireActiveFilialMixin, _MaterialBase, ListView):
         return qs
 
     def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        g = self.request.GET
-        ctx.update(classificacoes=CategoriaMaterial.choices, tipos=TipoMaterial.choices,
-                   filtros={k: g.get(k, "") for k in ("q", "classificacao", "tipo", "ativo")},
-                   total=ctx["paginator"].count)                # ✅ sem query extra
-        return ctx
+        context = super().get_context_data(**kwargs)
+        from django.db.models import Count, Q
+
+        resumo = self.object_list.aggregate(
+            total=Count("pk"),
+            com_grupo=Count("pk", filter=Q(grupo_tributario__isnull=False)),
+            sem_grupo=Count("pk", filter=Q(grupo_tributario__isnull=True)),
+            com_ncm=Count("pk", filter=Q(ncm__isnull=False)),
+        )
+
+        context.update({
+            "total_materiais": resumo["total"],
+            "com_grupo_tributario": resumo["com_grupo"],
+            "sem_grupo_tributario": resumo["sem_grupo"],
+            "com_ncm": resumo["com_ncm"],
+        })
+
+        return context
 
 
 class MaterialDetailView(RequireActiveFilialMixin, _MaterialBase, DetailView):
@@ -1668,7 +1800,9 @@ class MaterialCreateView(RequireActiveFilialMixin, FilialCreateMixin, _MaterialF
     success_message = "Material cadastrado com sucesso!"
 
     def form_valid(self, form):
-        resp = super().form_valid(form)
+        with transaction.atomic():
+            resp = super().form_valid(form)
+            sincronizar_material(self.object, self.get_filial_ativa(), form)
         messages.success(self.request, self.success_message)
         return resp
 
@@ -1688,6 +1822,12 @@ class MaterialUpdateView(SuccessMessageMixin, RequireActiveFilialMixin, _Materia
     model = Material
     form_class = MaterialForm
     template_name = "suprimentos/material_form.html"
+
+    def form_valid(self, form):
+        with transaction.atomic():
+            resp = super().form_valid(form)
+            sincronizar_material(self.object, self.get_filial_ativa(), form)
+        return resp
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)

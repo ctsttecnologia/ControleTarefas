@@ -8,7 +8,7 @@
 
   {# ─── Cabeçalho ─── #}
 
-   <div class="sup-page-head">TESTE 1
+   <div class="sup-page-head">
         <h2 class="sup-page-title">
             <i class="bi bi-receipt me-1"></i> Pedido de Compra - {{ pc.pk }}
         </h2>   
@@ -206,6 +206,7 @@
               {% endif %}
             </div>
           {% endfor %}
+        {% endfor %}
       {% else %}
         <p class="text-muted text-center mb-0 py-3">
           <i class="bi bi-inbox me-1"></i> Nenhuma entrega registrada ainda.

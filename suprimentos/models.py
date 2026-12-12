@@ -17,14 +17,13 @@ import uuid
 from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
-from django.db.models import Case, DecimalField, F, Q, Sum, Value, When
+from django.db.models import Case, DecimalField, F, Sum, Value, When
 from django.conf import settings
 from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-
 from core.managers import FilialManager
 from core.upload import make_upload_path
 from core.validators import SecureFileValidator
@@ -33,6 +32,7 @@ from usuario.models import Filial
 from suprimentos.utils import _registrar_historico
 from django.db.models import Max
 from django.core.exceptions import ValidationError
+
 
 
 logger = logging.getLogger(__name__)
@@ -541,12 +541,13 @@ class PedidoQuerySet(models.QuerySet):
             return self.filter(solicitante=user)
         return self.none()
 
+
 class Pedido(TimestampedModel):
     """
     Pedido de material — Solicitante cria, Gerente aprova/reprova/devolve.
     Quando APROVADO, gera automaticamente uma SolicitacaoCompra.
-    Workflow: Rascunho → Pendente ⇄ Revisão → Aprovado → (gera Solicitação)
-              ou → Reprovado / Cancelado
+    Workflow: Rascunho → Pendente ⇄ Revisão → Aprovado → Solicitação Gerada
+              → Entregue → Recebido   (ou Reprovado / Cancelado)
     """
 
     class StatusChoices(models.TextChoices):
@@ -561,9 +562,7 @@ class Pedido(TimestampedModel):
         CANCELADO = "CANCELADO", "Cancelado"
 
     # ── Identificação ────────────────────────────────────────────────────────
-    numero = models.CharField(
-        _("Nº Pedido"), max_length=30, unique=True, editable=False,
-    )
+    numero = models.CharField(_("Nº Pedido"), max_length=30, unique=True, editable=False)
     contrato = models.ForeignKey(
         Contrato, on_delete=models.PROTECT,
         related_name="pedidos", verbose_name=_("Contrato"),
@@ -574,23 +573,15 @@ class Pedido(TimestampedModel):
     )
     status = models.CharField(
         _("Status"), max_length=20,
-        choices=StatusChoices.choices,
-        default=StatusChoices.RASCUNHO,
+        choices=StatusChoices.choices, default=StatusChoices.RASCUNHO,
     )
-
-    # ── Tipo de Obra ─────────────────────────────────────────────────────────
     tipo_obra = models.CharField(
         _("Tipo de Obra"), max_length=2,
-        choices=TipoObra.choices,
-        default=TipoObra.CM,
+        choices=TipoObra.choices, default=TipoObra.CM,
     )
-    
     data_necessaria = models.DateField(
-        _("Data Necessária para Entrega"),
-        null=True, blank=True,
-        help_text=_(
-            "Data em que o material deve estar disponível no contrato."
-        ),
+        _("Data Necessária para Entrega"), null=True, blank=True,
+        help_text=_("Data em que o material deve estar disponível no contrato."),
     )
 
     # ── Responsáveis ─────────────────────────────────────────────────────────
@@ -610,41 +601,25 @@ class Pedido(TimestampedModel):
         null=True, blank=True,
     )
 
-    # ── Datas do Workflow ────────────────────────────────────────────────────
-    data_pedido = models.DateTimeField(
-        _("Data do Pedido"), auto_now_add=True,
-    )
-    data_aprovacao = models.DateTimeField(
-        _("Data Aprovação"), null=True, blank=True,
-    )
-    data_entrega = models.DateField(
-        _("Data Entrega"), null=True, blank=True,
-    )
-    data_recebimento = models.DateTimeField(
-        _("Data Recebimento"), null=True, blank=True,
-    )
+    # ── Datas do workflow ────────────────────────────────────────────────────
+    data_pedido = models.DateTimeField(_("Data do Pedido"), auto_now_add=True)
+    data_aprovacao = models.DateTimeField(_("Data Aprovação"), null=True, blank=True)
+    data_entrega = models.DateField(_("Data Entrega"), null=True, blank=True)
+    data_recebimento = models.DateTimeField(_("Data Recebimento"), null=True, blank=True)
 
-    # ── Revisão ──────────────────────────────────────────────────────────────
+    # ── Revisão / Reprovação ─────────────────────────────────────────────────
     motivo_revisao = models.TextField(
         _("Motivo da Revisão/Devolução"), blank=True, default="",
-        help_text=_(
-            "Preenchido pelo Gerente ao devolver para revisão."
-        ),
+        help_text=_("Preenchido pelo Gerente ao devolver para revisão."),
     )
-    motivo_reprovacao = models.TextField(
-        _("Motivo Reprovação"), blank=True, default="",
-    )
+    motivo_reprovacao = models.TextField(_("Motivo Reprovação"), blank=True, default="")
 
-    # ── Observações e Controle ───────────────────────────────────────────────
-    observacao = models.TextField(
-        _("Observação"), blank=True, default="",
-    )
+    # ── Observações e controle ───────────────────────────────────────────────
+    observacao = models.TextField(_("Observação"), blank=True, default="")
     estoque_processado = models.BooleanField(
         _("Estoque Processado"), default=False, editable=False,
         help_text=_("Indica se a entrada no estoque já foi gerada."),
     )
-
-    # ── Vínculo com SolicitacaoCompra ────────────────────────────────────────
     solicitacao_gerada = models.OneToOneField(
         "SolicitacaoCompra", on_delete=models.SET_NULL,
         null=True, blank=True, editable=False,
@@ -658,9 +633,7 @@ class Pedido(TimestampedModel):
         verbose_name = _("Pedido de Material")
         verbose_name_plural = _("Pedidos de Material")
         ordering = ["-data_pedido"]
-        permissions = [
-            ("pode_aprovar_pedido", "Pode aprovar pedidos de material"),
-        ]
+        permissions = [("pode_aprovar_pedido", "Pode aprovar pedidos de material")]
 
     def __str__(self):
         return f"Pedido {self.numero} — {self.contrato.cliente}"
@@ -669,233 +642,208 @@ class Pedido(TimestampedModel):
         return reverse("suprimentos:pedido_detalhe", kwargs={"pk": self.pk})
 
     def save(self, *args, **kwargs):
-        if not self.numero:
-            with transaction.atomic():
-                self.numero = gerar_numero(f"PED-{timezone.localdate():%Y%m}")
-                return super().save(*args, **kwargs)
-        super().save(*args, **kwargs)
+        if self.numero:
+            return super().save(*args, **kwargs)
+        with transaction.atomic():
+            self.numero = gerar_numero(f"PED-{timezone.localdate():%Y%m}", model=Pedido)
+            return super().save(*args, **kwargs)
 
+    # ── Valores / verba ──────────────────────────────────────────────────────
     @property
     def valor_total(self):
-        from django.db.models import Sum
-
-        return (
-            self.itens.aggregate(t=Sum("valor_total"))["t"]
-            or Decimal("0.00")
-        )
+        return self.itens.aggregate(t=Sum("valor_total"))["t"] or Decimal("0.00")
 
     def totais_por_classificacao(self):
-        from django.db.models import Sum
-
-        qs = self.itens.values("material__classificacao").annotate(
-            total=Sum("valor_total")
-        )
-        return {
-            item["material__classificacao"]: item["total"] for item in qs
-        }
+        qs = self.itens.values("material__classificacao").annotate(total=Sum("valor_total"))
+        return {r["material__classificacao"]: r["total"] for r in qs}
 
     def verificar_verba(self):
-        verba = self.contrato.verba_do_mes(
-            self.data_pedido.year, self.data_pedido.month
-        )
+        verba = self.contrato.verba_do_mes(self.data_pedido.year, self.data_pedido.month)
         totais = self.totais_por_classificacao()
-        erros = []
-        checks = [
-            ("EPI", verba.saldo_epi),
-            ("CONSUMO", verba.saldo_consumo),
-            ("FERRAMENTA", verba.saldo_ferramenta),
+        saldos = {
+            CategoriaMaterial.EPI: verba.saldo_epi,
+            CategoriaMaterial.CONSUMO: verba.saldo_consumo,
+            CategoriaMaterial.FERRAMENTA: verba.saldo_ferramenta,
+        }
+        erros = [
+            f"{cat}: pedido R$ {totais.get(cat, Decimal('0.00')):.2f} > saldo R$ {saldo:.2f}"
+            for cat, saldo in saldos.items()
+            if totais.get(cat, Decimal("0.00")) > saldo
         ]
-        for cat, saldo in checks:
-            pedido_val = totais.get(cat, Decimal("0.00"))
-            if pedido_val > saldo:
-                erros.append(
-                    f"{cat}: pedido R$ {pedido_val:.2f} > "
-                    f"saldo R$ {saldo:.2f}"
-                )
-        return len(erros) == 0, erros
+        return not erros, erros
+
+    # ── Timeline (stepper) ───────────────────────────────────────────────────
+    ETAPAS_TIMELINE = [
+        ("Pedido", "bi-file-earmark-text"),
+        ("Aprovação", "bi-check2-square"),
+        ("Solicitação", "bi-send"),
+        ("Compra", "bi-cart"),
+    ]
+
+    @property
+    def etapas_concluidas(self):
+        S = self.StatusChoices
+        mapa = {
+            S.RASCUNHO: 0, S.REVISAO: 0, S.PENDENTE: 1, S.APROVADO: 2,
+            S.SOLICITACAO_GERADA: 3, S.ENTREGUE: 4, S.RECEBIDO: 4,
+        }
+        if self.status in mapa:
+            feitas = mapa[self.status]
+            sol = self.solicitacao_gerada
+            if feitas == 3 and sol and sol.status == SolicitacaoCompra.StatusChoices.FINALIZADO:
+                feitas = 4
+            return feitas
+        # Reprovado / Cancelado: para na etapa em que estava
+        if self.status == S.REPROVADO:
+            return 1
+        return 3 if self.solicitacao_gerada_id else 1
+
+    @property
+    def interrompido(self):
+        return self.status in (self.StatusChoices.REPROVADO, self.StatusChoices.CANCELADO)
+
+    @property
+    def status_badge_class(self):
+        S = self.StatusChoices
+        return {
+            S.RASCUNHO: "light text-dark",
+            S.PENDENTE: "warning text-dark",
+            S.REVISAO: "info text-dark",
+            S.APROVADO: "primary",
+            S.SOLICITACAO_GERADA: "primary",
+            S.ENTREGUE: "success",
+            S.RECEBIDO: "success",
+            S.REPROVADO: "danger",
+            S.CANCELADO: "dark",
+        }.get(self.status, "secondary")
+
+
+    @property
+    def timeline(self):
+        feitas = self.etapas_concluidas
+        etapas = []
+        for i, (label, icon) in enumerate(self.ETAPAS_TIMELINE, start=1):
+            if i <= feitas:
+                estado = "done"
+            elif i == feitas + 1:
+                estado = "cancel" if self.interrompido else "active"
+            else:
+                estado = "todo"
+            etapas.append({"num": i, "label": label, "icon": icon, "estado": estado})
+        return etapas
+
+    @property
+    def progresso_timeline(self):
+        total = len(self.ETAPAS_TIMELINE) - 1
+        return int(min(self.etapas_concluidas, total) / total * 100)
+
+    # ── Geração da Solicitação de Compra ─────────────────────────────────────
+    def _resumo_itens(self, itens):
+        texto = ", ".join(
+            f"{i.quantidade} {i.get_unidade_medida_display()} {i.material.descricao}"
+            for i in itens[:3]
+        )
+        return f"{len(itens)} item(ns): {texto}{'...' if len(itens) > 3 else ''}"
+
+    def _dados_solicitacao(self, itens, usar_novo_fluxo):
+        primeiro = itens[0]
+        return {
+            "filial": self.filial,
+            "solicitante": self.solicitante,
+            "contrato": self.contrato,
+            "tipo_obra": self.tipo_obra,
+            "descricao_material": self._resumo_itens(itens),
+            "quantidade": sum((i.quantidade for i in itens), 0),
+            "unidade_medida": primeiro.unidade_medida,
+            "tipo_insumo": primeiro.material.tipo,
+            "data_necessaria": self.data_necessaria,
+            "aprovador_inicial": self.aprovador,
+            "data_aprovacao_inicial": self.data_aprovacao,
+            "usa_novo_fluxo": usar_novo_fluxo,
+        }
+
+    def _criar_itens_solicitacao(self, solicitacao, itens):
+        for it in itens:
+            if it.material_id is None:
+                raise ValidationError(f"Item do Pedido {self.numero} sem Material vinculado.")
+        ItemSolicitacao.objects.bulk_create([
+            ItemSolicitacao(
+                solicitacao=solicitacao,
+                item_pedido_origem=it,
+                material=it.material,
+                quantidade=it.quantidade,
+                valor_unitario_estimado=it.valor_unitario or Decimal("0.00"),
+                observacao=it.observacao or "",
+                status=ItemSolicitacao.StatusItem.PENDENTE_COTACAO,
+            )
+            for it in itens
+        ])
+        return len(itens)
+
+    def _vincular_solicitacao(self, solicitacao, usuario, descricao):
+        self.solicitacao_gerada = solicitacao
+        self.status = self.StatusChoices.SOLICITACAO_GERADA
+        self.save(update_fields=["solicitacao_gerada", "status", "atualizado_em"])
+        _registrar_historico(
+            HistoricoPedido.registrar,
+            pedido=self,
+            descricao=descricao,
+            responsavel=usuario,
+            status_anterior=self.StatusChoices.APROVADO,
+            status_novo=self.StatusChoices.SOLICITACAO_GERADA,
+        )
 
     @transaction.atomic
     def gerar_solicitacao_compra(self, usuario, usar_novo_fluxo=True):
-        from decimal import Decimal
-        from django.core.exceptions import ValidationError
-
         if self.status != self.StatusChoices.APROVADO:
             raise ValidationError(
-                f"Pedido {self.numero} precisa estar APROVADO para gerar "
-                f"solicitação. Status atual: {self.get_status_display()}."
+                f"Pedido {self.numero} precisa estar APROVADO para gerar solicitação. "
+                f"Status atual: {self.get_status_display()}."
             )
 
-        itens_pedido = list(self.itens.select_related("material").all())
-        if not itens_pedido:
-            raise ValidationError(
-                f"Pedido {self.numero} não possui itens para gerar solicitação."
-            )
+        itens = list(self.itens.select_related("material"))
+        if not itens:
+            raise ValidationError(f"Pedido {self.numero} não possui itens para gerar solicitação.")
 
-        # ── Resumo dos itens (Pedido não tem mais esses campos) ──
-        primeiro = itens_pedido[0]
-        descricao_resumo = (
-            f"{len(itens_pedido)} item(ns): "
-            + ", ".join(
-                f"{i.quantidade} {i.get_unidade_medida_display()} {i.material.descricao}"
-                for i in itens_pedido[:3]
-            )
-            + ("..." if len(itens_pedido) > 3 else "")
-        )
-        qtd_total = sum((i.quantidade for i in itens_pedido), 0)
+        S = SolicitacaoCompra.StatusChoices
+        dados = self._dados_solicitacao(itens, usar_novo_fluxo)
+        existente = SolicitacaoCompra.objects.filter(pedido=self).first()
 
-        # ═══════════════════════════════════════════════════════════
-        # ✅ REAPROVEITAMENTO: já existe solicitação para este pedido?
-        # ═══════════════════════════════════════════════════════════
-        solicitacao_existente = SolicitacaoCompra.objects.filter(pedido=self).first()
-        if solicitacao_existente:
-            S = SolicitacaoCompra.StatusChoices
-            status_valido = solicitacao_existente.status in {c[0] for c in S.choices}
+        # ── Reaproveitamento ──
+        if existente:
+            status_valido = existente.status in S.values
+            if not status_valido or existente.status == S.FAZER_COTACAO:
+                for campo, valor in dados.items():
+                    setattr(existente, campo, valor)
+                existente.status = S.FAZER_COTACAO
+                existente.save()
 
-            # Status FAZER_COTACAO (normal) OU status corrompido/órfão
-            # (ex.: "PENDENTE_COTACAO" vindo do enum errado) → ressincroniza.
-            pode_ressincronizar = (
-                not status_valido
-                or solicitacao_existente.status == S.FAZER_COTACAO
-            )
-
-            if pode_ressincronizar:
-                # Se o status estava corrompido, normaliza para FAZER_COTACAO
-                if solicitacao_existente.status != S.FAZER_COTACAO:
-                    solicitacao_existente.status = S.FAZER_COTACAO
-
-                # Atualiza o cabeçalho com os dados do pedido (possivelmente revisado)
-                solicitacao_existente.filial = self.filial
-                solicitacao_existente.solicitante = self.solicitante
-                solicitacao_existente.contrato = self.contrato
-                solicitacao_existente.tipo_obra = self.tipo_obra
-                solicitacao_existente.descricao_material = descricao_resumo
-                solicitacao_existente.quantidade = qtd_total
-                solicitacao_existente.unidade_medida = primeiro.unidade_medida
-                solicitacao_existente.tipo_insumo = primeiro.material.tipo
-                solicitacao_existente.data_necessaria = self.data_necessaria
-                solicitacao_existente.aprovador_inicial = self.aprovador
-                solicitacao_existente.data_aprovacao_inicial = self.data_aprovacao
-                solicitacao_existente.usa_novo_fluxo = usar_novo_fluxo
-                solicitacao_existente.save()
-
-                # Ressincroniza os itens com o pedido revisado
-                itens_criados = 0
+                criados = 0
                 if usar_novo_fluxo:
-                    solicitacao_existente.itens.all().delete()
-                    for item_pedido in itens_pedido:
-                        if item_pedido.material_id is None:
-                            raise ValidationError(
-                                f"Item do Pedido {self.numero} sem Material vinculado."
-                            )
-                        ItemSolicitacao.objects.create(
-                            solicitacao=solicitacao_existente,
-                            item_pedido_origem=item_pedido,
-                            material=item_pedido.material,
-                            quantidade=item_pedido.quantidade,
-                            valor_unitario_estimado=(
-                                item_pedido.valor_unitario or Decimal("0.00")
-                            ),
-                            observacao=item_pedido.observacao or "",
-                            status=ItemSolicitacao.StatusItem.PENDENTE_COTACAO,
-                        )
-                        itens_criados += 1
-                descricao_hist = (
-                    f"Solicitação de Compra {solicitacao_existente.numero} "
-                    f"reaproveitada e ressincronizada ({itens_criados} item(ns))."
-                )
+                    existente.itens.all().delete()
+                    criados = self._criar_itens_solicitacao(existente, itens)
+                descricao = (f"Solicitação de Compra {existente.numero} reaproveitada "
+                             f"e ressincronizada ({criados} item(ns)).")
             else:
-                # Cotação realmente em andamento: não mexe nos itens.
-                descricao_hist = (
-                    f"Solicitação de Compra {solicitacao_existente.numero} "
-                    f"reaproveitada (cotação em andamento — itens preservados)."
-                )
+                descricao = (f"Solicitação de Compra {existente.numero} reaproveitada "
+                             f"(cotação em andamento — itens preservados).")
+            self._vincular_solicitacao(existente, usuario, descricao)
+            return existente
 
-            # Revincula e ajusta o status do pedido
-            if self.solicitacao_gerada_id != solicitacao_existente.pk:
-                self.solicitacao_gerada = solicitacao_existente
-            self.status = self.StatusChoices.SOLICITACAO_GERADA
-            self.save(update_fields=[
-                "solicitacao_gerada", "status", "atualizado_em"
-            ])
-
-            try:
-                HistoricoPedido.registrar(
-                    pedido=self,
-                    descricao=descricao_hist,
-                    responsavel=usuario,
-                    status_anterior=self.StatusChoices.APROVADO,
-                    status_novo=self.StatusChoices.SOLICITACAO_GERADA,
-                )
-            except Exception:
-                pass
-
-            return solicitacao_existente
-
-
-        # ═══════════════════════════════════════════════════════════
-        # CRIAÇÃO NORMAL (primeira vez)
-        # ═══════════════════════════════════════════════════════════
-        status_inicial = SolicitacaoCompra.StatusChoices.FAZER_COTACAO
-
+        # ── Criação ──
         solicitacao = SolicitacaoCompra.objects.create(
             pedido=self,
-            filial=self.filial,
-            solicitante=self.solicitante,
-            contrato=self.contrato,
-            tipo_obra=self.tipo_obra,
-            descricao_material=descricao_resumo,
-            quantidade=qtd_total,
-            unidade_medida=primeiro.unidade_medida,
-            tipo_insumo=primeiro.material.tipo,
-            data_necessaria=self.data_necessaria,
-            aprovador_inicial=self.aprovador,
-            data_aprovacao_inicial=self.data_aprovacao,
-            status=status_inicial,
-            usa_novo_fluxo=usar_novo_fluxo,
+            status=S.FAZER_COTACAO,
             observacoes=f"Gerada automaticamente a partir do Pedido {self.numero}.",
+            **dados,
         )
-
-        itens_criados = 0
-        if usar_novo_fluxo:
-            for item_pedido in itens_pedido:
-                if item_pedido.material_id is None:
-                    raise ValidationError(
-                        f"Item do Pedido {self.numero} sem Material vinculado."
-                    )
-                ItemSolicitacao.objects.create(
-                    solicitacao=solicitacao,
-                    item_pedido_origem=item_pedido,
-                    material=item_pedido.material,
-                    quantidade=item_pedido.quantidade,
-                    valor_unitario_estimado=(
-                        item_pedido.valor_unitario or Decimal("0.00")
-                    ),
-                    observacao=item_pedido.observacao or "",
-                    status=ItemSolicitacao.StatusItem.PENDENTE_COTACAO,
-                )
-                itens_criados += 1
-
-        self.solicitacao_gerada = solicitacao
-        self.status = self.StatusChoices.SOLICITACAO_GERADA
-        self.save(update_fields=[
-            "solicitacao_gerada", "status", "atualizado_em"
-        ])
-
-        try:
-            HistoricoPedido.registrar(
-                pedido=self,
-                descricao=(
-                    f"Solicitação de Compra {solicitacao.numero} gerada "
-                    f"({itens_criados} item(ns))."
-                ),
-                responsavel=usuario,
-                status_anterior=self.StatusChoices.APROVADO,
-                status_novo=self.StatusChoices.SOLICITACAO_GERADA,
-            )
-        except Exception:
-            pass
-
+        criados = self._criar_itens_solicitacao(solicitacao, itens) if usar_novo_fluxo else 0
+        self._vincular_solicitacao(
+            solicitacao, usuario,
+            f"Solicitação de Compra {solicitacao.numero} gerada ({criados} item(ns)).",
+        )
         return solicitacao
+
 
 # ═════════════════════════════════════════════════════════════════════════════
 # 4b. ANEXOS DO PEDIDO
@@ -1116,200 +1064,127 @@ class ItemPedido(models.Model):
 class SolicitacaoCompra(TimestampedModel):
     """
     Fluxo:
-      APROVAR PEDIDO → SOLICITAÇÃO DE COTAÇÃO → APROVAR COTAÇÃO →
+      APROVAR PEDIDO → COTAÇÃO → APROVAR COTAÇÃO →
       MONTAR PEDIDO DE COMPRA → ACOMPANHAR ENTREGA → FINALIZAR
     """
 
     class StatusChoices(models.TextChoices):
-        # 1) Cotação (NxN) — supr. lança preços por fornecedor
         FAZER_COTACAO   = "FAZER_COTACAO",   "Fazer Cotação"
         COTACAO_ENVIADA = "COTACAO_ENVIADA", "Cotação Enviada"
-        # 2) Aprovação da cotação (gerente + verba)
         EM_APROVACAO    = "EM_APROVACAO",    "Em Aprovação"
         APROVADO        = "APROVADO",        "Aprovado"
-        # 3) Montar Pedido de Compra
         ENVIAR_PEDIDO   = "ENVIAR_PEDIDO",   "Pronto p/ Pedido de Compra"
         PEDIDO_GERADO   = "PEDIDO_GERADO",   "Pedido de Compra Gerado"
-        # 4) Pós-compra
         EM_ENTREGA      = "EM_ENTREGA",      "Acompanhar Entrega"
         FINALIZADO      = "FINALIZADO",      "Finalizado"
         CANCELADO       = "CANCELADO",       "Cancelado"
 
-
-    # Flag para indicar que esta solicitação já usa o novo fluxo
     usa_novo_fluxo = models.BooleanField(
-        _("Usa novo fluxo (v2)"),
-        default=False,
-        help_text=_(
-            "Marca se esta solicitação usa o fluxo com ItemSolicitacao+Cotacao+PedidoCompra."
-        ),
+        _("Usa novo fluxo (v2)"), default=False,
+        help_text=_("Marca se esta solicitação usa o fluxo com ItemSolicitacao+Cotacao+PedidoCompra."),
     )
 
     # ── Identificação ────────────────────────────────────────────────────────
     pedido = models.OneToOneField(
-        "suprimentos.Pedido",
-        on_delete=models.PROTECT,
-        related_name="solicitacao",
+        "suprimentos.Pedido", on_delete=models.PROTECT, related_name="solicitacao",
     )
-
-    numero = models.CharField(
-        _("Nº Solicitação"), max_length=30, unique=True, editable=False,
-    )
+    numero = models.CharField(_("Nº Solicitação"), max_length=30, unique=True, editable=False)
     filial = models.ForeignKey(
         Filial, on_delete=models.PROTECT,
         verbose_name=_("Filial"), null=True, blank=True,
     )
     status = models.CharField(
         _("Status"), max_length=25,
-        choices=StatusChoices.choices,
-        default=StatusChoices.FAZER_COTACAO,
+        choices=StatusChoices.choices, default=StatusChoices.FAZER_COTACAO,
     )
 
     # ── Dados herdados do Pedido ─────────────────────────────────────────────
-    tipo_obra = models.CharField(
-        _("Tipo de Obra"), max_length=2,
-        choices=TipoObra.choices,
-    )
+    tipo_obra = models.CharField(_("Tipo de Obra"), max_length=2, choices=TipoObra.choices)
     contrato = models.ForeignKey(
         Contrato, on_delete=models.PROTECT,
-        related_name="solicitacoes_compra",
-        verbose_name=_("Obra (CM / CR / VE)"),
+        related_name="solicitacoes_compra", verbose_name=_("Obra (CM / CR / VE)"),
     )
     descricao_material = models.TextField(_("Descrição do Material"))
     quantidade = models.DecimalField(
-        _("Quantidade"), max_digits=12, decimal_places=2,
-        null=True, blank=True,
+        _("Quantidade"), max_digits=12, decimal_places=2, null=True, blank=True,
     )
     unidade_medida = models.CharField(
         _("Unidade de Medida"), max_length=20,
-        choices=UnidadeMedida.choices,
-        default=UnidadeMedida.UNID,
+        choices=UnidadeMedida.choices, default=UnidadeMedida.UNID,
     )
     tipo_insumo = models.CharField(
         _("Tipo de Insumo"), max_length=30,
-        choices=TipoMaterial.choices,
-        blank=True, default="",
+        choices=TipoMaterial.choices, blank=True, default="",
     )
-    data_necessaria = models.DateField(
-        _("Data Necessária para Entrega"), null=True, blank=True,
-    )
+    data_necessaria = models.DateField(_("Data Necessária para Entrega"), null=True, blank=True)
 
     # ── Responsáveis ─────────────────────────────────────────────────────────
     solicitante = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
-        related_name="solicitacoes_compra",
-        verbose_name=_("Solicitante"),
+        related_name="solicitacoes_compra", verbose_name=_("Solicitante"),
     )
     aprovador_inicial = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
-        related_name="solicitacoes_aprovador_inicial",
-        verbose_name=_("Aprovador (Gerente)"),
-        null=True, blank=True,
-        help_text=_("Gerente que aprovou o pedido original."),
+        related_name="solicitacoes_aprovador_inicial", verbose_name=_("Aprovador (Gerente)"),
+        null=True, blank=True, help_text=_("Gerente que aprovou o pedido original."),
     )
     comprador = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
-        related_name="solicitacoes_comprador",
-        verbose_name=_("Comprador Responsável"),
+        related_name="solicitacoes_comprador", verbose_name=_("Comprador Responsável"),
         null=True, blank=True,
-        help_text=_(
-            "Profissional de Suprimentos responsável pela cotação e compra."
-        ),
+        help_text=_("Profissional de Suprimentos responsável pela cotação e compra."),
     )
     aprovador_cotacao = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
-        related_name="solicitacoes_aprovador_cotacao",
-        verbose_name=_("Aprovador da Cotação"),
+        related_name="solicitacoes_aprovador_cotacao", verbose_name=_("Aprovador da Cotação"),
         null=True, blank=True,
     )
     aprovador_pedido = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
-        related_name="solicitacoes_aprovador_pedido",
-        verbose_name=_("Aprovador do Pedido"),
+        related_name="solicitacoes_aprovador_pedido", verbose_name=_("Aprovador do Pedido"),
         null=True, blank=True,
     )
 
-    # ── Etapa 1 — Aprovação Inicial ──────────────────────────────────────────
-    data_aprovacao_inicial = models.DateTimeField(
-        _("Data Aprovação Inicial"), null=True, blank=True,
-    )
+    # ── Etapas ───────────────────────────────────────────────────────────────
+    data_aprovacao_inicial = models.DateTimeField(_("Data Aprovação Inicial"), null=True, blank=True)
 
-    # ── Etapa 2 — Cotação (Comprador) ────────────────────────────────────────
-    data_cotacao = models.DateField(
-        _("Data da Cotação"), null=True, blank=True,
-    )
-    numero_cotacao = models.CharField(
-        _("Nº da Cotação"), max_length=50, blank=True, default="",
-    )
-    cnpj_compra = models.CharField(
-        _("CNPJ para Compra"), max_length=18, blank=True, default="",
-    )
+    data_cotacao = models.DateField(_("Data da Cotação"), null=True, blank=True)
+    numero_cotacao = models.CharField(_("Nº da Cotação"), max_length=50, blank=True, default="")
+    cnpj_compra = models.CharField(_("CNPJ para Compra"), max_length=18, blank=True, default="")
     tipo_nota_fiscal = models.CharField(
         _("Tipo de Nota Fiscal"), max_length=20,
-        choices=TipoNotaFiscal.choices,
-        blank=True, default="",
+        choices=TipoNotaFiscal.choices, blank=True, default="",
     )
+    data_validacao_cotacao = models.DateField(_("Data da Validação"), null=True, blank=True)
 
-    # ── Etapa 3 — Validação da Cotação ───────────────────────────────────────
-    data_validacao_cotacao = models.DateField(
-        _("Data da Validação"), null=True, blank=True,
-    )
-
-    # ── Etapa 4 — Pedido ───────────────────────────────────────────
-    data_criacao_pedido = models.DateField(
-        _("Data Criação do Pedido"), null=True, blank=True,
-    )
-    numero_pedido = models.CharField(
-        _("Nº do Pedido"), max_length=50, blank=True, default="",
-    )
+    data_criacao_pedido = models.DateField(_("Data Criação do Pedido"), null=True, blank=True)
+    numero_pedido = models.CharField(_("Nº do Pedido"), max_length=50, blank=True, default="")
     fornecedor = models.ForeignKey(
         Parceiro, on_delete=models.SET_NULL,
-        related_name="solicitacoes_fornecidas",
-        verbose_name=_("Fornecedor"), null=True, blank=True,
-    )
-    valor_pedido = models.DecimalField(
-        _("Valor do Pedido (R$)"), max_digits=14, decimal_places=2,
+        related_name="solicitacoes_fornecidas", verbose_name=_("Fornecedor"),
         null=True, blank=True,
     )
-
-    # ── Etapa 5 — Aprovação do Pedido ────────────────────────────────────────
-    data_aprovacao_pedido = models.DateField(
-        _("Data Aprovação do Pedido"), null=True, blank=True,
+    valor_pedido = models.DecimalField(
+        _("Valor do Pedido (R$)"), max_digits=14, decimal_places=2, null=True, blank=True,
     )
+    data_aprovacao_pedido = models.DateField(_("Data Aprovação do Pedido"), null=True, blank=True)
+    data_envio_fornecedor = models.DateField(_("Data Envio ao Fornecedor"), null=True, blank=True)
 
-    # ── Etapa 6 — Envio ao Fornecedor ────────────────────────────────────────
-    data_envio_fornecedor = models.DateField(
-        _("Data Envio ao Fornecedor"), null=True, blank=True,
-    )
-
-    # ── Etapa 7 — Entrega ────────────────────────────────────────────────────
-    data_prevista_entrega = models.DateField(
-        _("Data Prevista de Entrega"), null=True, blank=True,
-    )
+    data_prevista_entrega = models.DateField(_("Data Prevista de Entrega"), null=True, blank=True)
     data_entrega_efetiva = models.DateField(
         _("Data de Entrega Efetiva"), null=True, blank=True,
-        help_text=_(
-            "Obtida via planilha de rotas do motorista."
-        ),
+        help_text=_("Obtida via planilha de rotas do motorista."),
     )
+    numero_nota_fiscal = models.CharField(_("Nº da Nota Fiscal"), max_length=50, blank=True, default="")
 
-    # ── Etapa 8 — Encerramento ───────────────────────────────────────────────
-    numero_nota_fiscal = models.CharField(
-        _("Nº da Nota Fiscal"), max_length=50, blank=True, default="",
-    )
-
-    # ── Observações e Cancelamento ───────────────────────────────────────────
+    # ── Observações / cancelamento ───────────────────────────────────────────
     observacoes = models.TextField(
         _("Observações"), blank=True, default="",
-        help_text=_(
-            "Registro de informações relevantes sobre o processo."
-        ),
+        help_text=_("Registro de informações relevantes sobre o processo."),
     )
-    motivo_cancelamento = models.TextField(
-        _("Motivo do Cancelamento"), blank=True, default="",
-    )
+    motivo_cancelamento = models.TextField(_("Motivo do Cancelamento"), blank=True, default="")
 
-    # ── Timestamps ───────────────────────────────────────────────────────────
+    # Mantidos para preservar verbose_name (evita migração)
     criado_em = models.DateTimeField(_("Criado em"), auto_now_add=True)
     atualizado_em = models.DateTimeField(_("Atualizado em"), auto_now=True)
 
@@ -1330,21 +1205,19 @@ class SolicitacaoCompra(TimestampedModel):
         ]
 
     def __str__(self):
-        return f"SOL-{self.numero} — {self.descricao_material[:50]}"
+        return f"{self.numero} — {self.descricao_material[:50]}"
 
     def get_absolute_url(self):
-        return reverse(
-            "suprimentos:solicitacao_detalhe", kwargs={"pk": self.pk}
-        )
+        return reverse("suprimentos:solicitacao_detalhe", kwargs={"pk": self.pk})
 
     def save(self, *args, **kwargs):
-        if not self.numero:
-            with transaction.atomic():
-                self.numero = gerar_numero(f"SOL-{timezone.localdate():%Y}", 5)
-                return super().save(*args, **kwargs)
-        super().save(*args, **kwargs)
+        if self.numero:
+            return super().save(*args, **kwargs)
+        with transaction.atomic():
+            self.numero = gerar_numero(f"SOL-{timezone.localdate():%Y}", 5, model=SolicitacaoCompra)
+            return super().save(*args, **kwargs)
 
-
+    # ── Verba ────────────────────────────────────────────────────────────────
     def totais_por_classificacao(self):
         totais = defaultdict(lambda: Decimal("0.00"))
         for it in self.itens.select_related("material", "cotacao_escolhida"):
@@ -1366,44 +1239,77 @@ class SolicitacaoCompra(TimestampedModel):
             for cat, valor in self.totais_por_classificacao().items()
             if cat in saldos and valor > saldos[cat]
         ]
-        return (not erros), (" | ".join(erros) or "Dentro da verba.")
+        return not erros, (" | ".join(erros) or "Dentro da verba.")
 
+    # ── Timeline (stepper) ───────────────────────────────────────────────────
+    ETAPAS_TIMELINE = ["Solicitação", "Cotação", "Aprovação", "Pedido de Compra"]
 
-    # ── Verificação de Verba ─────────────────────────────────────────────────
+    @property
+    def etapas_concluidas(self):
+        S = self.StatusChoices
+        mapa = {
+            S.FAZER_COTACAO: 1, S.COTACAO_ENVIADA: 1, S.EM_APROVACAO: 2,
+            S.APROVADO: 3, S.ENVIAR_PEDIDO: 3,
+            S.PEDIDO_GERADO: 4, S.EM_ENTREGA: 4, S.FINALIZADO: 4,
+        }
+        if self.status == S.CANCELADO:
+            if self.pedidos_compra.exclude(status=PedidoCompra.StatusPC.CANCELADO).exists():
+                return 3
+            return 2 if self.aprovador_cotacao_id else 1
+        return mapa.get(self.status, 1)
 
-    
+    @property
+    def timeline(self):
+        feitas = self.etapas_concluidas
+        cancelada = self.status == self.StatusChoices.CANCELADO
+        etapas = []
+        for i, label in enumerate(self.ETAPAS_TIMELINE, start=1):
+            if i <= feitas:
+                estado = "done"
+            elif i == feitas + 1:
+                estado = "cancel" if cancelada else "active"
+            else:
+                estado = "todo"
+            etapas.append({"num": i, "label": label, "estado": estado})
+        return etapas
+
+    # ── Sincronização de entrega ─────────────────────────────────────────────
     def sincronizar_status_entrega(self, responsavel=None):
         """
-        Sincroniza o status da solicitação com base nos PCs:
-        - todos RECEBIDO  → FINALIZADO
-        - algum em curso   → EM_ENTREGA
+        Sincroniza Solicitação e Pedido de origem com base nos PCs ativos.
+          - todos ENTREGUE/RECEBIDO          → FINALIZADO
+          - algum enviado/parcial/entregue   → EM_ENTREGA
+          - senão                            → PEDIDO_GERADO
         Idempotente: só grava se houver mudança real.
         """
-        PC = PedidoCompra.StatusPC
-        S = self.StatusChoices
+        PC, S = PedidoCompra.StatusPC, self.StatusChoices
+        if self.status == S.CANCELADO:
+            return
 
-        pcs = self.pedidos_compra.exclude(status=PC.CANCELADO)
+        pcs = PedidoCompra.objects.filter(solicitacao=self).exclude(status=PC.CANCELADO)
         if not pcs.exists():
             return
 
-        todos_recebidos = not pcs.exclude(status=PC.RECEBIDO).exists()
+        concluidos = [PC.ENTREGUE, PC.RECEBIDO]
+        em_curso = [PC.ENVIADO_FORNECEDOR, PC.ENTREGA_PARCIAL, *concluidos]
 
-        if todos_recebidos:
+        if not pcs.exclude(status__in=concluidos).exists():
             novo = S.FINALIZADO
+        elif pcs.filter(status__in=em_curso).exists():
+            novo = S.EM_ENTREGA
         else:
-            # algum PC já saiu de EMITIDO (foi enviado/parcial/entregue)
-            em_andamento = pcs.exclude(status=PC.EMITIDO).exists()
-            novo = S.EM_ENTREGA if em_andamento else S.PEDIDO_GERADO
+            novo = S.PEDIDO_GERADO
 
         if self.status != novo:
-            anterior = self.status
-            self.status = novo
+            anterior, self.status = self.status, novo
+            campos = ["status", "atualizado_em"]
             if novo == S.FINALIZADO:
-                self.data_entrega_efetiva = timezone.now().date()
-                self.save(update_fields=["status", "data_entrega_efetiva", "atualizado_em"])
-            else:
-                self.save(update_fields=["status", "atualizado_em"])
-            _registrar_historico(  # mova esse helper p/ um utils se preferir
+                self.data_entrega_efetiva = (
+                    pcs.aggregate(d=Max("data_entrega_efetiva"))["d"] or timezone.localdate()
+                )
+                campos.append("data_entrega_efetiva")
+            self.save(update_fields=campos)
+            _registrar_historico(
                 HistoricoSolicitacao.registrar,
                 solicitacao=self,
                 descricao=f"Status sincronizado pelos PCs: {anterior} → {novo}",
@@ -1412,93 +1318,114 @@ class SolicitacaoCompra(TimestampedModel):
                 status_novo=novo,
             )
 
+        self._sincronizar_pedido_origem(pcs, responsavel)
+
+    def _sincronizar_pedido_origem(self, pcs, responsavel=None):
+        """Propaga o status de entrega para o Pedido de Material."""
+        PC, P = PedidoCompra.StatusPC, Pedido.StatusChoices
+        pedido = self.pedido
+        if not pedido or pedido.status in (P.CANCELADO, P.REPROVADO):
+            return
+
+        if not pcs.exclude(status=PC.RECEBIDO).exists():
+            novo = P.RECEBIDO
+        elif not pcs.exclude(status__in=[PC.ENTREGUE, PC.RECEBIDO]).exists():
+            novo = P.ENTREGUE
+        else:
+            novo = P.SOLICITACAO_GERADA
+
+        if pedido.status == novo:
+            return
+
+        anterior, pedido.status = pedido.status, novo
+        campos = ["status", "atualizado_em"]
+        if novo in (P.ENTREGUE, P.RECEBIDO) and not pedido.data_entrega:
+            pedido.data_entrega = self.data_entrega_efetiva or timezone.localdate()
+            campos.append("data_entrega")
+        if novo == P.RECEBIDO and not pedido.data_recebimento:
+            pedido.data_recebimento = timezone.now()
+            pedido.recebedor = responsavel
+            campos += ["data_recebimento", "recebedor"]
+        pedido.save(update_fields=campos)
+        _registrar_historico(
+            HistoricoPedido.registrar,
+            pedido=pedido,
+            descricao=f"Status sincronizado pela entrega: {anterior} → {novo}",
+            responsavel=responsavel,
+            status_anterior=anterior,
+            status_novo=novo,
+        )
+
     # ── Properties ───────────────────────────────────────────────────────────
     @property
     def anexos_do_pedido(self):
-        """Acesso read-only aos anexos originais do pedido."""
         return self.pedido.anexos.all()
 
     @property
     def status_badge_class(self):
         S = self.StatusChoices
-        mapa = {
-            S.FAZER_COTACAO:   "info",
+        return {
+            S.FAZER_COTACAO: "info",
             S.COTACAO_ENVIADA: "warning text-dark",
-            S.EM_APROVACAO:    "warning text-dark",
-            S.APROVADO:        "primary",
-            S.ENVIAR_PEDIDO:   "primary",
-            S.PEDIDO_GERADO:   "primary",
-            S.EM_ENTREGA:      "secondary",
-            S.FINALIZADO:      "success",
-            S.CANCELADO:       "dark",
-        }
-        return mapa.get(self.status, "secondary")
+            S.EM_APROVACAO: "warning text-dark",
+            S.APROVADO: "primary",
+            S.ENVIAR_PEDIDO: "primary",
+            S.PEDIDO_GERADO: "primary",
+            S.EM_ENTREGA: "secondary",
+            S.FINALIZADO: "success",
+            S.CANCELADO: "dark",
+        }.get(self.status, "secondary")
 
     @property
     def etapa_atual(self):
         S = self.StatusChoices
-        mapa = {
-            S.FAZER_COTACAO:   1,
-            S.COTACAO_ENVIADA: 2,
-            S.EM_APROVACAO:    3,
-            S.APROVADO:        4,
-            S.ENVIAR_PEDIDO:   5,
-            S.EM_ENTREGA:      7,
-            S.FINALIZADO:      8,
-            S.CANCELADO:       0,
-        }
-        etapa = mapa.get(self.status, 1)
-        if self.status == S.EM_ENTREGA and self.data_entrega_efetiva:
-            etapa = 7
-        return etapa
-
+        return {
+            S.FAZER_COTACAO: 1, S.COTACAO_ENVIADA: 2, S.EM_APROVACAO: 3,
+            S.APROVADO: 4, S.ENVIAR_PEDIDO: 5, S.PEDIDO_GERADO: 6,
+            S.EM_ENTREGA: 7, S.FINALIZADO: 8, S.CANCELADO: 0,
+        }.get(self.status, 1)
 
     @property
     def dias_em_aberto(self):
         if self.status in (self.StatusChoices.FINALIZADO, self.StatusChoices.CANCELADO):
             return 0
-        delta = timezone.now().date() - self.criado_em.date()
-        return delta.days
+        return (timezone.localdate() - self.criado_em.date()).days
 
     @property
     def pode_cancelar(self):
-        return self.status not in (
-            self.StatusChoices.FINALIZADO,
-            self.StatusChoices.CANCELADO,
-        )
-    
+        return self.status not in (self.StatusChoices.FINALIZADO, self.StatusChoices.CANCELADO)
+
     @property
     def todos_itens_cotados(self) -> bool:
-        """True se todos os itens têm ao menos 1 cotação."""
-        itens = self.itens.all()
-        if not itens:
-            return False
-        return all(item.tem_cotacoes for item in itens)
+        itens = list(self.itens.all())
+        return bool(itens) and all(it.tem_cotacoes for it in itens)
 
     @property
     def valor_cotado(self):
-        """Soma do menor total de cada item (menor preço cotado)."""
-        return sum(
-            (it.menor_cotacao.valor_total
-             for it in self.itens.all() if it.menor_cotacao),
-            Decimal("0.00"),
-        )
+        """Soma do menor total cotado de cada item."""
+        total = Decimal("0.00")
+        for it in self.itens.all():
+            menor = it.menor_cotacao
+            if menor:
+                total += menor.valor_total
+        return total
+
+    # valor_estimado: antes ele sempre caía na menor cotação, 
+    # porque o campo que usava não existia. Agora ele mostra o valor estimado do pedido. 
+    # Se você preferir manter o comportamento antigo, troque it.valor_total_estimado por None
 
     @property
     def valor_estimado(self):
-        """
-        Soma do valor estimado dos itens.
-        Se o item não tiver valor_estimado próprio, usa a menor cotação
-        como referência (fallback), para nunca zerar à toa.
-        """
+        """Soma do estimado dos itens; se zerado, usa a menor cotação."""
         total = Decimal("0.00")
         for it in self.itens.all():
-            est = getattr(it, "valor_estimado", None)
+            est = it.valor_total_estimado 
             if est:
                 total += est
-            elif it.menor_cotacao:
-                total += it.menor_cotacao.valor_total
+            elif (menor := it.menor_cotacao):
+                total += menor.valor_total
         return total
+
 
 # ═════════════════════════════════════════════════════════════════════════════
 # 6b. ANEXOS DA SOLICITAÇÃO
@@ -2097,7 +2024,7 @@ class PedidoCompra(TimestampedModel):
     def save(self, *args, **kwargs):
         if not self.numero:
             with transaction.atomic():
-                self.numero = gerar_numero(f"PC-{timezone.localdate():%Y%m}")
+                self.numero = gerar_numero(f"PC-{timezone.localdate():%Y%m}", model=PedidoCompra)
                 return super().save(*args, **kwargs)
         super().save(*args, **kwargs)
 
@@ -2270,9 +2197,7 @@ class ItemPedidoCompra(TimestampedModel):
         return (recebida / self.quantidade * 100).quantize(Decimal("0.1"))
 
     
-    
 class SequenciaDocumento(models.Model):
-    """Contador por prefixo. Lock de linha garante unicidade sob concorrência."""
     chave = models.CharField(max_length=40, unique=True)
     ultimo = models.PositiveIntegerField(default=0)
 
@@ -2280,14 +2205,26 @@ class SequenciaDocumento(models.Model):
         verbose_name = _("Sequência de Documento")
 
     @classmethod
-    def proximo(cls, chave: str) -> int:
+    def proximo(cls, chave: str, piso: int = 0) -> int:
         with transaction.atomic():
             seq, _ = cls.objects.select_for_update().get_or_create(chave=chave)
-            seq.ultimo = F("ultimo") + 1
+            seq.ultimo = max(seq.ultimo, piso) + 1
             seq.save(update_fields=["ultimo"])
-            seq.refresh_from_db(fields=["ultimo"])
             return seq.ultimo
 
 
-def gerar_numero(prefixo: str, digitos: int = 4) -> str:
-    return f"{prefixo}-{SequenciaDocumento.proximo(prefixo):0{digitos}d}"
+def _maior_existente(model, prefixo: str, campo: str = "numero") -> int:
+    """Maior sufixo numérico já gravado (ignora o escopo de filial)."""
+    ultimo = (model._base_manager
+              .filter(**{f"{campo}__startswith": f"{prefixo}-"})
+              .aggregate(m=Max(campo))["m"])
+    try:
+        return int(ultimo.rsplit("-", 1)[-1]) if ultimo else 0
+    except ValueError:
+        return 0
+
+
+def gerar_numero(prefixo: str, digitos: int = 4, model=None) -> str:
+    piso = _maior_existente(model, prefixo) if model else 0
+    return f"{prefixo}-{SequenciaDocumento.proximo(prefixo, piso):0{digitos}d}"
+

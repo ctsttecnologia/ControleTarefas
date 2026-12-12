@@ -337,6 +337,17 @@ class Ferramenta(QRCodeMixin):
         return f"{getattr(settings, 'SITE_URL', '')}{url}"
 
     def save(self, *args, **kwargs):
+        # Normaliza patrimônio vazio para None (evita IntegrityError no unique com "")
+        if self.patrimonio is not None:
+            self.patrimonio = self.patrimonio.strip() or None
+
+        # Libera automaticamente quando o patrimônio é informado
+        if self.status == self.Status.PENDENTE_PATRIMONIO and self.patrimonio:
+            self.status = self.Status.DISPONIVEL
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                kwargs["update_fields"] = set(update_fields) | {"status", "patrimonio"}
+
         self._atualizar_qr()
         super().save(*args, **kwargs)
 
