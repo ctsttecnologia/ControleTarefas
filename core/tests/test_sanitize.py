@@ -1,10 +1,9 @@
 
 # core/tests/test_sanitize.py
 from datetime import timedelta, timezone
-from django.utils import timezone   # ← este precisa estar aqui
-from datetime import date  
+from django.utils import timezone
 from io import BytesIO
-from departamento_pessoal.models import Funcionario
+from departamento_pessoal.models import Funcionario, Cargo, Departamento
 from usuario.models import Filial
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -12,7 +11,6 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, TextStringObject
 from core.mixins import _sanitize_pdf, _sanitize_image
 from ferramentas.models import Ferramenta, MalaFerramentas, Movimentacao
-
 
 class SanitizePDFTestCase(TestCase):
     """Testa a sanitização de PDFs maliciosos."""
@@ -194,6 +192,9 @@ class SanitizeImageTestCase(TestCase):
             filial=self.filial,
         )
 
+        cargo = Cargo.objects.create(nome="Cargo Teste", filial=self.filial)
+        departamento = Departamento.objects.create(nome="Depto Teste", filial=self.filial)
+
         ferramenta = Ferramenta.objects.create(
             nome="Ferramenta Teste Sanitize",
             patrimonio="PAT-SAN-001",
@@ -204,12 +205,24 @@ class SanitizeImageTestCase(TestCase):
             mala=mala,
         )
 
+        funcionario = Funcionario.objects.create(
+            usuario=user,
+            filial=self.filial,
+            cargo=cargo,
+            departamento=departamento,
+            nome_completo="Funcionário Teste Sanitize",
+            matricula="MAT-SAN-001",
+            data_admissao=date.today(),
+        )
+
         movimentacao = Movimentacao.objects.create(
             ferramenta=ferramenta,
+            funcionario=funcionario,
             retirado_por=user,
             tipo_uso=Movimentacao.TipoUso.VOLANTE,
             data_devolucao_prevista=timezone.now() + timedelta(days=7),
             condicoes_retirada="Em perfeito estado para teste.",
+            filial=self.filial,
         )
 
         self.assertEqual(movimentacao.retirado_por, user)

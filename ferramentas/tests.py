@@ -432,13 +432,15 @@ class TermoResponsabilidadeModelTest(FerramentasBaseTestCase):
         # criação: a assinatura vive em AssinaturaMovimentacao (FK para
         # Movimentacao) e é criada separadamente.
         movimentacao = Movimentacao.objects.create(
-            ferramenta=ferramenta,
-            termo_responsabilidade=termo,
-            retirado_por=self.user,
-            data_devolucao_prevista=timezone.now() + timedelta(days=5),
-            condicoes_retirada="Nova, na caixa.",
-            filial=self.filial
-        )
+    ferramenta=ferramenta,
+    termo_responsabilidade=termo,
+    funcionario=termo.responsavel,
+    retirado_por=self.user,
+    data_devolucao_prevista=timezone.now() + timedelta(days=5),
+    condicoes_retirada="Nova, na caixa.",
+    filial=self.filial
+)
+
         AssinaturaMovimentacao.objects.create(
             movimentacao=movimentacao,
             tipo=AssinaturaMovimentacao.Tipo.RETIRADA,
@@ -478,6 +480,7 @@ def test_relacao_termo_movimentacao_mala(self):
         movimentacao = Movimentacao.objects.create(
             mala=mala,
             termo_responsabilidade=termo,
+            funcionario=termo.responsavel,
             retirado_por=self.user,
             data_devolucao_prevista=timezone.now() + timedelta(days=5),
             condicoes_retirada="Nova, na caixa.",
@@ -567,6 +570,7 @@ class MovimentacaoConcorrenciaTest(FerramentasBaseTestCase):
 
         Movimentacao.objects.create(
             ferramenta=ferramenta,
+            funcionario=self.funcionario,
             retirado_por=self.user,
             data_devolucao_prevista=timezone.now() + timedelta(days=1),
             condicoes_retirada="OK",
