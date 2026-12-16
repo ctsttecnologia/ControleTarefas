@@ -2,6 +2,7 @@
 
 from django import forms
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from cliente.models import Cliente
 from seguranca_trabalho.models import Funcao
 from .models import Funcionario, Documento, Cargo, Departamento
@@ -76,6 +77,18 @@ class FuncionarioForm(forms.ModelForm):
         label='Cliente / Filial',
         widget=forms.Select(attrs={'class': 'form-select'}),
         empty_label='Selecione um cliente...',
+    )
+    data_alteracao_contrato = forms.DateField(
+        label="Data da alteração de contrato",
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date", "class": "form-control"}, format="%Y-%m-%d"),
+        help_text="Preencha apenas se trocar o Cliente/Contrato. Padrão: hoje.",
+    )
+    observacao_contrato = forms.CharField(
+        label="Motivo da alteração",
+        required=False,
+        max_length=255,
+        widget=forms.TextInput(attrs={"class": "form-control"}),
     )
 
     class Meta:
@@ -178,9 +191,41 @@ class FuncionarioForm(forms.ModelForm):
                     f"(matrícula {existente.matricula})."
                 )
         return usuario
+        
+    def clean(self):
+        cleaned = super().clean()
+        data = cleaned.get("data_alteracao_contrato")
+        if not data or "cliente" not in self.changed_data:
+            return cleaned
+
+        if data > timezone.localdate():
+            self.add_error("data_alteracao_contrato", "A data não pode ser futura.")
+
+        admissao = cleaned.get("data_admissao")
+        if admissao and data < admissao:
+            self.add_error("data_alteracao_contrato", "A data não pode ser anterior à admissão.")
+
+        if self.instance.pk:
+            atual = self.instance.alocacoes.filter(data_fim__isnull=True).first()
+            if atual and data < atual.data_inicio:
+                self.add_error(
+                    "data_alteracao_contrato",
+                    f"A data deve ser igual ou posterior a {atual.data_inicio:%d/%m/%Y} (início da alocação atual).",
+                )
+        return cleaned
+
+class TransferenciaContratoForm(forms.Form):
+    cliente = forms.ModelChoiceField(queryset=Cliente.objects.filter(estatus=True), label='Novo contrato')
+    data_inicio = forms.DateField(label='Início no novo contrato', widget=forms.DateInput(attrs={'type': 'date'}))
+    observacao = forms.CharField(required=False, max_length=255)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for f in self.fields.values():
+            f.widget.attrs.setdefault('class', 'form-select' if isinstance(f.widget, forms.Select) else 'form-control')
+
 
 # --- Formulário de Documentos ---
-
 class DocumentoForm(forms.ModelForm):
     """
     Formulário inteligente que mostra/esconde campos conforme o tipo de documento.

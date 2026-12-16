@@ -15,6 +15,7 @@ from .views import (
     DocumentoListView, DocumentoCreateView, DocumentoUpdateView, DocumentoDeleteView,
     # Exportações
     ExportarFuncionariosExcelView, ExportarFuncionariosPDFView, ExportarFuncionariosWordView,
+    TransferirContratoView,
     # Upload / Importação (legado)
     UploadFuncionariosView, baixar_modelo_funcionarios, baixar_relatorio_erros,
     # Importação em Massa (novo serviço)
@@ -38,6 +39,9 @@ urlpatterns = [
     path('funcionarios/<int:pk>/editar/', FuncionarioUpdateView.as_view(), name='editar_funcionario'),
     path('funcionarios/<int:pk>/excluir/', FuncionarioDeleteView.as_view(), name='funcionario_delete'),
     path('funcionarios/<int:pk>/admissao/', FuncionarioAdmissaoView.as_view(), name='adicionar_admissao'),
+
+    path('funcionarios/<int:pk>/transferir/', TransferirContratoView.as_view(), name='transferir_contrato'),
+
 
     # ─────────────────────────────────────────────────────
     # CRUD — Departamentos

@@ -11,11 +11,13 @@ Arquitetura de Filial:
 
 from datetime import date
 import hashlib
-
+from django.db.models import Q
+from django.utils import timezone
 from django.conf import settings
 from django.db import models
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+from django.utils import timezone
 
 from core.managers import FilialManager
 from core.upload import make_upload_path
@@ -245,7 +247,7 @@ class Funcionario(models.Model):
     )
 
     history = HistoricalRecords(
-        excluded_fields=[],  # nada excluído — precisamos rastrear salario, dados pessoais
+        excluded_fields=[],  # nada excluído
         cascade_delete_history=True,
     )
 
@@ -279,20 +281,47 @@ class Funcionario(models.Model):
     # ── Ciclo de vida ────────────────────────────────────────────────────────
 
     def save(self, *args, **kwargs):
-        """
-        Sanitiza imagem da foto 3x4 e remove arquivo antigo se substituído.
-        """
+        """Sanitiza a foto e cria a alocação inicial. Trocas de contrato: services.contratos."""
+        from django.db import transaction
         from core.upload import sanitize_image, delete_old_file
 
-        # Remove arquivo antigo ao substituir
-        if self.pk:
+        is_new = self.pk is None
+        if not is_new:
             delete_old_file(self, "foto_3x4")
 
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if is_new and self.cliente_id:
+                self._registrar_alocacao(is_new)
+            if self.data_demissao:
+                self.alocacoes.filter(data_fim__isnull=True).update(data_fim=self.data_demissao)
 
-        # Sanitiza a imagem salva (strip EXIF, recodifica)
         if self.foto_3x4:
             sanitize_image(self.foto_3x4.path)
+
+
+    def _registrar_alocacao(self, is_new):
+        data = getattr(self, "_data_alocacao", None) or (
+            self.data_admissao if is_new else timezone.localdate()
+        )
+        usuario = getattr(self, "_usuario_alocacao", None)
+        if usuario is not None and not usuario.is_authenticated:
+            usuario = None
+
+        # Encerra a alocação em aberto
+        self.alocacoes.filter(data_fim__isnull=True).update(data_fim=data)
+
+        # Abre a nova (se houver cliente; se ficou sem cliente, apenas encerra)
+        if self.cliente_id:
+            AlocacaoContrato.objects.create(
+                funcionario=self,
+                cliente_id=self.cliente_id,
+                cliente_nome=str(self.cliente),
+                data_inicio=data,
+                registrado_por=usuario,
+                observacao=getattr(self, "_obs_alocacao", "")[:255],
+            )
+
 
     def delete(self, *args, **kwargs):
         """Remove arquivo físico ao excluir o registro."""
@@ -323,7 +352,65 @@ class Funcionario(models.Model):
         except Documento.DoesNotExist:
             return "N/A"
 
+class AlocacaoContrato(models.Model):
+    """Histórico de clientes/contratos onde o funcionário prestou serviço."""
 
+    funcionario = models.ForeignKey('Funcionario', on_delete=models.CASCADE, related_name='alocacoes')
+    cliente = models.ForeignKey('cliente.Cliente', on_delete=models.SET_NULL, null=True, blank=True, related_name='alocacoes')
+    cliente_nome = models.CharField(max_length=255, blank=True)  # snapshot, caso o cliente seja excluído
+    data_inicio = models.DateField()
+    data_fim = models.DateField(null=True, blank=True)
+    observacao = models.CharField(max_length=255, blank=True)
+    registrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+            ordering = ['-data_inicio', '-criado_em']
+            constraints = [
+                models.UniqueConstraint(
+                    fields=['funcionario'], condition=models.Q(data_fim__isnull=True),
+                    name='uma_alocacao_ativa_por_funcionario',
+                )
+            ]
+
+    @property
+    def ativa(self):
+        return self.data_fim is None
+
+    @property
+    def dias(self):
+        fim = self.data_fim or timezone.localdate()
+        return (fim - self.data_inicio).days + 1
+
+class TransferenciaContrato(models.Model):
+    """Registro de cada transferência do funcionário entre contratos."""
+
+    funcionario = models.ForeignKey('Funcionario', on_delete=models.CASCADE, related_name='transferencias')
+    contrato_origem = models.ForeignKey('cliente.Cliente', on_delete=models.SET_NULL, null=True, blank=True, related_name='transferencias_saida')
+    contrato_destino = models.ForeignKey('cliente.Cliente', on_delete=models.SET_NULL, null=True, blank=True, related_name='transferencias_entrada')
+    origem_nome = models.CharField(max_length=255, blank=True)   # snapshot
+    destino_nome = models.CharField(max_length=255, blank=True)  # snapshot
+    data_transferencia = models.DateField()
+    motivo = models.CharField(max_length=255, blank=True)
+    registrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-data_transferencia', '-criado_em']
+        verbose_name = 'Transferência de Contrato'
+        verbose_name_plural = 'Transferências de Contrato'
+
+    def save(self, *args, **kwargs):
+        if self.contrato_origem and not self.origem_nome:
+            self.origem_nome = str(self.contrato_origem)
+        if self.contrato_destino and not self.destino_nome:
+            self.destino_nome = str(self.contrato_destino)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'{self.funcionario} : {self.origem_nome or "Admissão"} → {self.destino_nome}'
+
+    
 # ═════════════════════════════════════════════════════════════════════════════
 # DOCUMENTO
 # ═════════════════════════════════════════════════════════════════════════════

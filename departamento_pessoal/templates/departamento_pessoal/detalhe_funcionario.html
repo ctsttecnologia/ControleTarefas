@@ -1,101 +1,78 @@
 ﻿
 {% extends "departamento_pessoal/_base_dp.html" %}
-{% load secure_url %}
-{% load static %}
-{% load mascarar_documento %}
+{% load static secure_url mascarar_documento dp_extras %}
 
 {% block title %}{{ funcionario.nome_completo }} - Detalhes{% endblock %}
 
+{% block nav_funcionarios %}active{% endblock %}
 {% block dp_content %}
-<!-- Profile Header -->
-
 <div class="module-header d-flex justify-content-between align-items-center flex-wrap mb-4">
-    
-    <!-- ═══ BLOCO ESQUERDO: Foto + Nome + Cargo ═══ -->
     <div class="d-flex align-items-center gap-3">
-        {% if funcionario.foto_3x4 %}
-            <img src="{{ funcionario.foto_3x4.url }}" alt="Foto" class="profile-avatar"
-                onerror="this.onerror=null; this.src='https://ui-avatars.com/api/?name={{ funcionario.nome_completo|urlencode }}&background=3b82f6&color=fff&size=64&bold=true';">
-        {% else %}
-            <img src="https://ui-avatars.com/api/?name={{ funcionario.nome_completo|urlencode }}&background=3b82f6&color=fff&size=64&bold=true"
-                alt="Avatar" class="profile-avatar">
-        {% endif %}
-
+        {% include "departamento_pessoal/_avatar.html" with func=funcionario size=64 %}
         <div>
             <div class="profile-name">{{ funcionario.nome_completo|upper }}</div>
             <div class="profile-role">
                 {{ funcionario.cargo.nome|default:"Cargo não definido" }}
-                {% if funcionario.departamento %} • {{ funcionario.departamento.nome }} • {{ funcionario.usuario.username }} {% endif %}
+                {% if funcionario.departamento %} • {{ funcionario.departamento.nome }}{% endif %}
+                {% if funcionario.usuario %} • <i class="bi bi-person-circle"></i> {{ funcionario.usuario.username }}{% endif %}
             </div>
         </div>
     </div>
 
-    <!-- ═══ BLOCO DIREITO: Botões de Ação ═══ -->
     <div class="d-flex gap-2 mt-3 mt-md-0 flex-wrap">
-
-        <a href="{% url 'departamento_pessoal:lista_funcionarios' %}" class="btn btn-header-secondary">
-            <i class="bi bi-arrow-left me-1"></i> Voltar
-        </a>
-
-        {% if perms.departamento_pessoal.change_funcionario or user.is_superuser %}
-        <a href="{% url 'departamento_pessoal:editar_funcionario' funcionario.pk %}" class="btn btn-header-secondary">
-            <i class="bi bi-pencil me-1"></i> Editar
-        </a>
+        <a href="{% url 'departamento_pessoal:lista_funcionarios' %}" class="btn btn-header-secondary"><i class="bi bi-arrow-left me-1"></i> Voltar</a>
+        {% if perms.departamento_pessoal.change_funcionario %}
+        <a href="{% url 'departamento_pessoal:editar_funcionario' funcionario.pk %}" class="btn btn-header-secondary"><i class="bi bi-pencil me-1"></i> Editar</a>
         {% endif %}
-
-        {% if perms.departamento_pessoal.delete_funcionario or user.is_superuser %}
-        <a href="{% url 'departamento_pessoal:funcionario_delete' funcionario.pk %}" class="btn btn-header-danger">
-            <i class="bi bi-trash3 me-1"></i> Excluir
-        </a>
+        {% if perms.departamento_pessoal.delete_funcionario %}
+        <a href="{% url 'departamento_pessoal:funcionario_delete' funcionario.pk %}" class="btn btn-header-danger"><i class="bi bi-trash3 me-1"></i> Excluir</a>
         {% endif %}
     </div>
 </div>
 
-<!-- Card com Tabs -->
 <div class="content-card">
-    <!-- Tabs -->
     <ul class="nav detail-tabs" id="funcionarioTab" role="tablist">
         <li class="nav-item" role="presentation">
-            <button class="nav-link active" id="pessoal-tab" data-bs-toggle="tab" 
-                    data-bs-target="#pessoal-pane" type="button" role="tab">
+            <button class="nav-link active" id="pessoal-tab" data-bs-toggle="tab" data-bs-target="#pessoal-pane" type="button" role="tab" aria-controls="pessoal-pane" aria-selected="true">
                 <i class="bi bi-person me-1"></i> Dados Pessoais
             </button>
         </li>
         <li class="nav-item" role="presentation">
-            <button class="nav-link" id="admissao-tab" data-bs-toggle="tab" 
-                    data-bs-target="#admissao-pane" type="button" role="tab">
+            <button class="nav-link" id="admissao-tab" data-bs-toggle="tab" data-bs-target="#admissao-pane" type="button" role="tab" aria-controls="admissao-pane" aria-selected="false">
                 <i class="bi bi-briefcase me-1"></i> Admissão
             </button>
         </li>
         <li class="nav-item" role="presentation">
-            <button class="nav-link" id="documentos-tab" data-bs-toggle="tab" 
-                    data-bs-target="#documentos-pane" type="button" role="tab">
+            <button class="nav-link" id="documentos-tab" data-bs-toggle="tab" data-bs-target="#documentos-pane" type="button" role="tab" aria-controls="documentos-pane" aria-selected="false">
                 <i class="bi bi-file-earmark-text me-1"></i> Documentos
+                <span class="badge rounded-pill bg-secondary ms-1">{{ funcionario.documentos_dp.all|length }}</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="contratos-tab" data-bs-toggle="tab"
+                    data-bs-target="#contratos-pane" type="button" role="tab"
+                    aria-controls="contratos-pane" aria-selected="false">
+                <i class="bi bi-arrow-left-right me-1"></i> Contratos
+                <span class="badge rounded-pill bg-secondary ms-1">{{ alocacoes|length }}</span>
             </button>
         </li>
     </ul>
-    
-    <!-- Tab Content -->
     <div class="tab-content">
-        <!-- Aba: Dados Pessoais -->
-        <div class="tab-pane fade show active" id="pessoal-pane" role="tabpanel">
+        <!-- Dados Pessoais -->
+        <div class="tab-pane fade show active" id="pessoal-pane" role="tabpanel" aria-labelledby="pessoal-tab">
             <div class="content-card-body">
                 <div class="row">
                     <div class="col-md-6">
                         <dl class="row data-list mb-0">
                             <dt class="col-sm-5">Nome Completo</dt>
                             <dd class="col-sm-7">{{ funcionario.nome_completo }}</dd>
-                            
                             <dt class="col-sm-5">Data de Nascimento</dt>
                             <dd class="col-sm-7">
                                 {% if funcionario.data_nascimento %}
-                                    {{ funcionario.data_nascimento|date:"d/m/Y" }}
-                                    <span class="badge-status bg-info-soft text-info-soft ms-1">{{ funcionario.idade }} anos</span>
-                                {% else %}
-                                    <span class="text-muted">-</span>
-                                {% endif %}
+                                {{ funcionario.data_nascimento|date:"d/m/Y" }}
+                                <span class="badge-status bg-info-soft text-info ms-1">{{ funcionario.idade }} anos</span>
+                                {% else %}<span class="text-muted">-</span>{% endif %}
                             </dd>
-                            
                             <dt class="col-sm-5">Sexo</dt>
                             <dd class="col-sm-7">{{ funcionario.get_sexo_display|default:"-" }}</dd>
                         </dl>
@@ -104,25 +81,17 @@
                         <dl class="row data-list mb-0">
                             <dt class="col-sm-5">Email</dt>
                             <dd class="col-sm-7">
-                                {% if funcionario.email_pessoal %}
-                                    <a href="mailto:{{ funcionario.email_pessoal }}">{{ funcionario.email_pessoal }}</a>
-                                {% else %}
-                                    <span class="text-muted">-</span>
-                                {% endif %}
+                                {% if funcionario.email_pessoal %}<a href="mailto:{{ funcionario.email_pessoal }}">{{ funcionario.email_pessoal }}</a>
+                                {% else %}<span class="text-muted">-</span>{% endif %}
                             </dd>
-                            
                             <dt class="col-sm-5">Telefone</dt>
                             <dd class="col-sm-7">{{ funcionario.telefone|default:"-" }}</dd>
-                            
                             <dt class="col-sm-5">Status</dt>
                             <dd class="col-sm-7">
-                                {% if funcionario.status == 'ATIVO' %}
-                                    <span class="badge-status bg-success-soft text-success-soft">Ativo</span>
-                                {% elif funcionario.status == 'INATIVO' %}
-                                    <span class="badge-status bg-danger-soft text-danger-soft">Inativo</span>
-                                {% else %}
-                                    <span class="badge-status bg-warning-soft text-warning-soft">{{ funcionario.get_status_display }}</span>
-                                {% endif %}
+                                {% if funcionario.status == 'ATIVO' %}<span class="badge-status bg-success-soft text-success">Ativo</span>
+                                {% elif funcionario.status == 'INATIVO' %}<span class="badge-status bg-danger-soft text-danger">Inativo</span>
+                                {% elif funcionario.status == 'FERIAS' %}<span class="badge-status bg-info-soft text-info">Férias</span>
+                                {% else %}<span class="badge-status bg-warning-soft text-warning">{{ funcionario.get_status_display }}</span>{% endif %}
                             </dd>
                         </dl>
                     </div>
@@ -130,28 +99,24 @@
             </div>
         </div>
 
-        <!-- Aba: Admissão -->
-        <div class="tab-pane fade" id="admissao-pane" role="tabpanel">
+        <!-- Admissão -->
+        <div class="tab-pane fade" id="admissao-pane" role="tabpanel" aria-labelledby="admissao-tab">
             <div class="content-card-body">
                 <div class="row">
                     <div class="col-md-6">
                         <dl class="row data-list mb-0">
                             <dt class="col-sm-5">Matrícula</dt>
                             <dd class="col-sm-7"><code>{{ funcionario.matricula }}</code></dd>
-                            
                             <dt class="col-sm-5">Cargo</dt>
-                            <dd class="col-sm-7">{{ funcionario.cargo.nome|default:"-" }}</dd>
-                            
+                            <dd class="col-sm-7">{{ funcionario.cargo.nome|default:"-" }}{% if funcionario.cargo.cbo %} <small class="text-muted">(CBO {{ funcionario.cargo.cbo }})</small>{% endif %}</dd>
+                            <dt class="col-sm-5">Função (SST)</dt>
+                            <dd class="col-sm-7">{{ funcionario.funcao.nome|default:"-" }}</dd>
                             <dt class="col-sm-5">Departamento</dt>
                             <dd class="col-sm-7">{{ funcionario.departamento.nome|default:"-" }}</dd>
-                            
                             <dt class="col-sm-5">Cliente/Contrato</dt>
                             <dd class="col-sm-7">
-                                {% if funcionario.cliente %}
-                                    {{ funcionario.cliente.contrato|default:"000" }} - {{ funcionario.cliente.nome }}
-                                {% else %}
-                                    <span class="text-muted">-</span>
-                                {% endif %}
+                                {% if funcionario.cliente %}{{ funcionario.cliente.contrato|default:"-" }} — {{ funcionario.cliente.nome }}
+                                {% else %}<span class="text-muted">-</span>{% endif %}
                             </dd>
                         </dl>
                     </div>
@@ -159,18 +124,12 @@
                         <dl class="row data-list mb-0">
                             <dt class="col-sm-5">Data de Admissão</dt>
                             <dd class="col-sm-7">{{ funcionario.data_admissao|date:"d/m/Y"|default:"-" }}</dd>
-                            
                             <dt class="col-sm-5">Data de Demissão</dt>
                             <dd class="col-sm-7">{{ funcionario.data_demissao|date:"d/m/Y"|default:"-" }}</dd>
-                            
                             <dt class="col-sm-5">Salário</dt>
                             <dd class="col-sm-7">
-                                {% load dp_extras %}
-                                {% if request.user|pode_ver_salario %}
-                                <td>{{ funcionario.salario }}</td>
-                                {% else %}
-                                <td>••••••</td>
-                                {% endif %}
+                                {% if request.user|pode_ver_salario %}R$ {{ funcionario.salario|floatformat:"2g" }}
+                                {% else %}<span class="text-muted" title="Sem permissão">••••••</span>{% endif %}
                             </dd>
                         </dl>
                     </div>
@@ -178,79 +137,143 @@
             </div>
         </div>
 
-        <!-- Aba: Documentos -->
-        <div class="tab-pane fade" id="documentos-pane" role="tabpanel">
+        <!-- Documentos -->
+        <div class="tab-pane fade" id="documentos-pane" role="tabpanel" aria-labelledby="documentos-tab">
             <div class="content-card-header border-top-0">
                 <h5 class="mb-0">Documentos Cadastrados</h5>
-                {% if perms.departamento_pessoal.add_documento or user.is_superuser %}
-                <a href="{% url 'departamento_pessoal:adicionar_documento' funcionario.pk %}" 
-                   class="btn btn-sm btn-primary" style="border-radius: 50px;">
+                {% if perms.departamento_pessoal.add_documento %}
+                <a href="{% url 'departamento_pessoal:adicionar_documento' funcionario.pk %}" class="btn btn-sm btn-primary rounded-pill">
                     <i class="bi bi-plus-circle me-1"></i> Adicionar
                 </a>
                 {% endif %}
             </div>
-            
             <div class="table-responsive">
-                <table class="table table-modern">
+                <table class="table table-modern align-middle">
                     <thead>
                         <tr>
                             <th>Tipo</th>
                             <th>Número</th>
+                            <th>Validade</th>
                             <th class="text-center">Anexo</th>
                             <th class="text-end">Ações</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for doc in funcionario.documentos_dp.all %}
+                    {% for doc in funcionario.documentos_dp.all %}
                         <tr>
-                            <td>
-                                <i class="bi bi-file-earmark me-1" style="color: var(--dp-primary-light);"></i>
-                                {{ doc.get_tipo_documento_display }}
-                            </td>
+                            <td><i class="bi {{ doc.icone }} me-1" style="color: var(--dp-primary-light);"></i>{{ doc.get_tipo_documento_display }}</td>
                             <td>
                                 <code>
-                                    {{ doc.numero|mascarar_documento:doc.tipo_documento|default:"-" }}
+                                    {% if perms.departamento_pessoal.view_documento_completo %}
+                                        {{ doc.numero|default:"-" }}
+                                    {% else %}
+                                        {{ doc.numero|mascarar_documento:doc.tipo_documento|default:"-" }}
+                                    {% endif %}
                                 </code>
+                            </td>
+                            <td>
+                                {% if doc.data_validade %}
+                                <span class="badge-status bg-{{ doc.cor_badge }}-soft text-{{ doc.cor_badge }}">{{ doc.data_validade|date:"d/m/Y" }}</span>
+                                {% else %}<span class="text-muted">-</span>{% endif %}
                             </td>
                             <td class="text-center">
                                 {% if doc.anexo %}
-                                    {% secure_url doc "anexo" as anexo_url %}
-                                    <a href="{{ anexo_url }}" target="_blank" 
-                                       class="btn btn-sm btn-outline-secondary" style="border-radius: 50px;">
-                                        <i class="bi bi-paperclip me-1"></i> Ver
-                                    </a>
-                                {% else %}
-                                    <span class="text-muted">-</span>
-                                {% endif %}
+                                {% secure_url doc "anexo" as anexo_url %}
+                                <a href="{{ anexo_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary rounded-pill">
+                                    <i class="bi bi-paperclip me-1"></i> Ver
+                                </a>
+                                {% else %}<span class="text-muted">-</span>{% endif %}
                             </td>
                             <td class="text-end">
-                                {% if perms.departamento_pessoal.change_funcionario or user.is_superuser %}
-                                <a href="{% url 'departamento_pessoal:editar_documentos' pk=doc.pk %}" 
-                                   class="btn btn-sm btn-outline-primary" style="border-radius: 50px;">
-                                    <i class="bi bi-pencil"></i>
-                                </a>
+                                {% if perms.departamento_pessoal.change_documento %}
+                                <a href="{% url 'departamento_pessoal:editar_documentos' pk=doc.pk %}" class="btn btn-sm btn-outline-primary rounded-pill" title="Editar"><i class="bi bi-pencil"></i></a>
                                 {% endif %}
-                                {% if perms.departamento_pessoal.delete_funcionario or user.is_superuser %}
-                                <a href="{% url 'departamento_pessoal:excluir_documento' pk=doc.pk %}" 
-                                   class="btn btn-sm btn-outline-danger" style="border-radius: 50px;">
-                                    <i class="bi bi-trash3"></i>
-                                </a>
+                                {% if perms.departamento_pessoal.delete_documento %}
+                                <a href="{% url 'departamento_pessoal:excluir_documento' pk=doc.pk %}" class="btn btn-sm btn-outline-danger rounded-pill" title="Excluir"><i class="bi bi-trash3"></i></a>
                                 {% endif %}
                             </td>
                         </tr>
-                        {% empty %}
+                    {% empty %}
+                        <tr><td colspan="5">
+                            <div class="empty-state py-4">
+                                <div class="empty-state-icon" style="width:60px;height:60px;"><i class="bi bi-file-earmark-x" style="font-size:1.5rem;"></i></div>
+                                <h6>Nenhum documento cadastrado</h6>
+                                <p class="small">Adicione documentos como CPF, RG, CTPS, etc.</p>
+                            </div>
+                        </td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <!-- Histórico de Contratos -->
+        <div class="tab-pane fade" id="contratos-pane" role="tabpanel" aria-labelledby="contratos-tab">
+            <div class="content-card-header border-top-0">
+                <h5 class="mb-0">Histórico de Contratos / Locais de Prestação</h5>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-modern align-middle">
+                    <thead>
                         <tr>
-                            <td colspan="4">
-                                <div class="empty-state py-4">
-                                    <div class="empty-state-icon" style="width: 60px; height: 60px;">
-                                        <i class="bi bi-file-earmark-x" style="font-size: 1.5rem;"></i>
-                                    </div>
-                                    <h6>Nenhum documento cadastrado</h6>
-                                    <p class="small">Adicione documentos como CPF, RG, CTPS, etc.</p>
-                                </div>
+                            <th>Cliente / Contrato</th>
+                            <th>Início</th>
+                            <th>Fim</th>
+                            <th>Período</th>
+                            <th>Status</th>
+                            <th>Registrado por</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for a in funcionario.alocacoes.all %}
+                        <tr>
+                            <td>
+                                <strong>
+                                    {% if a.cliente %}{{ a.cliente.contrato|default:"-" }} — {{ a.cliente.nome }}{% else %}{{ a.cliente_nome }}{% endif %}
+                                </strong>
+                                {% if a.observacao %}<div class="small text-muted">{{ a.observacao }}</div>{% endif %}
+                            </td>
+                            <td>{{ a.data_inicio|date:"d/m/Y" }}</td>
+                            <td>{{ a.data_fim|date:"d/m/Y"|default:"-" }}</td>
+                            <td>{{ a.dias }} dia{{ a.dias|pluralize }}</td>
+                            <td>
+                                {% if not a.data_fim %}<span class="badge-status bg-success-soft text-success">Alocado</span>
+                                {% else %}<span class="badge-status bg-secondary-soft text-muted">Transferido</span>{% endif %}
+                            </td>
+                            <td class="small text-muted">
+                                {% if a.registrado_por %}{{ a.registrado_por.get_full_name|default:a.registrado_por.username }}{% else %}Sistema{% endif %}<br>
+                                {{ a.criado_em|date:"d/m/Y H:i" }}
                             </td>
                         </tr>
-                        {% endfor %}
+                    {% empty %}
+                        <tr><td colspan="6">
+                            <div class="content-card-header border-top">
+                                <h5 class="mb-0"><i class="bi bi-arrow-left-right me-2"></i>Histórico de Transferências</h5>
+                            </div>
+                            <div class="table-responsive">
+                            <table class="table table-modern align-middle mb-0">
+                            <thead><tr><th>Data</th><th>Funcionário</th><th>De</th><th></th><th>Para</th><th>Motivo</th><th>Registrado por</th></tr></thead>
+                            <tbody>
+                            {% for t in transferencias %}
+                            <tr>
+                                <td>{{ t.data_transferencia|date:"d/m/Y" }}</td>
+                                <td class="fw-semibold">{{ t.funcionario.nome_completo }}</td>
+                                <td class="text-muted">{{ t.origem_nome|default:"Admissão" }}</td>
+                                <td><i class="bi bi-arrow-right text-primary"></i></td>
+                                <td class="fw-semibold">{{ t.destino_nome }}</td>
+                                <td class="small">{{ t.motivo|default:"-" }}</td>
+                                <td class="small text-muted">
+                                {{ t.registrado_por.get_full_name|default:t.registrado_por.username|default:"Sistema" }}
+                                <div>{{ t.criado_em|date:"d/m/Y H:i" }}</div>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="7" class="text-center text-muted py-4">Nenhuma transferência registrada</td></tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                        </div>
+                        </tr>
+                    {% endfor %}
                     </tbody>
                 </table>
             </div>
@@ -258,7 +281,4 @@
     </div>
 </div>
 {% endblock %}
-
-
-
 

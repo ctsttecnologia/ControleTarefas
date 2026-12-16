@@ -3,77 +3,79 @@
 
 {% block title %}{{ titulo_pagina }}{% endblock %}
 
+{% block nav_departamentos %}active{% endblock %}
 {% block dp_content %}
-<div class="container py-4">
-    <div class="row justify-content-center">
-        <div class="col-lg-6">
-            <div class="card shadow-sm">
-                <div class="card-header bg-light">
-                    <h5 class="mb-0">
-                        <i class="bi bi-diagram-3 me-2"></i>{{ titulo_pagina }}
-                    </h5>
-                </div>
-                <div class="card-body p-4">
-                    <form method="post" novalidate>
-                        {% csrf_token %}
-                        
-                        {% if form.non_field_errors %}
-                            <div class="alert alert-danger">{{ form.non_field_errors }}</div>
-                        {% endif %}
+<div class="module-header d-flex justify-content-between align-items-center flex-wrap">
+    <div>
+        <h1><i class="bi bi-diagram-3 me-2"></i>Departamentos</h1>
+        <p>Cadastro de setores da empresa</p>
+    </div>
+    <div class="d-flex gap-2 mt-3 mt-md-0">
+        {% if perms.departamento_pessoal.view_departamento %}
+        <a href="{% url 'departamento_pessoal:lista_departamento' %}" class="btn btn-primary">
+            <i class="bi bi-list me-1"></i> Lista de Departamento
+        </a>
+        {% endif %}
+    </div>
+</div>
+    <div class="card-body p-4">
+        <form method="post" novalidate>
+            {% csrf_token %}
+            
+            {% if form.non_field_errors %}
+                <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+            {% endif %}
 
-                        <div class="mb-3">
-                            <label for="{{ form.registro.id_for_label }}" class="form-label">
-                                NÂº Registro <span class="text-danger">*</span>
-                            </label>
-                            {% render_field form.registro class+="form-control" placeholder="Ex: 000" %}
-                            {% if form.registro.errors %}
-                                <div class="invalid-feedback d-block">{{ form.registro.errors|striptags }}</div>
-                            {% endif %}
-                        </div>
-
-                        <div class="mb-3">
-                            <label for="{{ form.nome.id_for_label }}" class="form-label">
-                                Nome do Departamento <span class="text-danger">*</span>
-                            </label>
-                            {% render_field form.nome class+="form-control" placeholder="Ex: Recursos Humanos" %}
-                            {% if form.nome.errors %}
-                                <div class="invalid-feedback d-block">{{ form.nome.errors|striptags }}</div>
-                            {% endif %}
-                        </div>
-
-                        <div class="mb-3">
-                            <label for="{{ form.centro_custo.id_for_label }}" class="form-label">
-                                Centro de Custo
-                            </label>
-                            {% render_field form.centro_custo class+="form-control" placeholder="Ex: 101.02" %}
-                            {% if form.centro_custo.errors %}
-                                <div class="invalid-feedback d-block">{{ form.centro_custo.errors|striptags }}</div>
-                            {% endif %}
-                        </div>
-
-                        <div class="form-check form-switch mb-4">
-                            {% render_field form.ativo class+="form-check-input" %}
-                            <label for="{{ form.ativo.id_for_label }}" class="form-check-label">
-                                {{ form.ativo.label }}
-                            </label>
-                        </div>
-
-                        <div class="d-flex justify-content-end gap-2 pt-3 border-top">
-                            {% if perms.departamento_pessoal.view_departamento or user.is_superuser %}
-                            <a href="{% url 'departamento_pessoal:lista_departamento' %}" class="btn btn-secondary">
-                                Cancelar
-                            </a>
-                            {% endif %}
-                            {% if perms.departamento_pessoal.add_departamento or user.is_superuser %}
-                            <button type="submit" class="btn btn-primary px-4">
-                                <i class="bi bi-check-lg me-1"></i> Salvar
-                            </button>
-                            {% endif %}
-                        </div>
-                    </form>
-                </div>
+            <div class="mb-3">
+                <label for="{{ form.registro.id_for_label }}" class="form-label">
+                    NÂº Registro <span class="text-danger">*</span>
+                </label>
+                {% render_field form.registro class+="form-control" placeholder="Ex: 000" %}
+                {% if form.registro.errors %}
+                    <div class="invalid-feedback d-block">{{ form.registro.errors|striptags }}</div>
+                {% endif %}
             </div>
-        </div>
+
+            <div class="mb-3">
+                <label for="{{ form.nome.id_for_label }}" class="form-label">
+                    Nome do Departamento <span class="text-danger">*</span>
+                </label>
+                {% render_field form.nome class+="form-control" placeholder="Ex: Recursos Humanos" %}
+                {% if form.nome.errors %}
+                    <div class="invalid-feedback d-block">{{ form.nome.errors|striptags }}</div>
+                {% endif %}
+            </div>
+
+            <div class="mb-3">
+                <label for="{{ form.centro_custo.id_for_label }}" class="form-label">
+                    Centro de Custo
+                </label>
+                {% render_field form.centro_custo class+="form-control" placeholder="Ex: 101.02" %}
+                {% if form.centro_custo.errors %}
+                    <div class="invalid-feedback d-block">{{ form.centro_custo.errors|striptags }}</div>
+                {% endif %}
+            </div>
+
+            <div class="form-check form-switch mb-4">
+                {% render_field form.ativo class+="form-check-input" %}
+                <label for="{{ form.ativo.id_for_label }}" class="form-check-label">
+                    {{ form.ativo.label }}
+                </label>
+            </div>
+
+            <div class="d-flex justify-content-end gap-2 pt-3 border-top">
+                {% if perms.departamento_pessoal.view_departamento or user.is_superuser %}
+                <a href="{% url 'departamento_pessoal:lista_departamento' %}" class="btn btn-secondary">
+                    Cancelar
+                </a>
+                {% endif %}
+                {% if perms.departamento_pessoal.add_departamento or user.is_superuser %}
+                <button type="submit" class="btn btn-primary px-4">
+                    <i class="bi bi-check-lg me-1"></i> Salvar
+                </button>
+                {% endif %}
+            </div>
+        </form>
     </div>
 </div>
 {% endblock %}

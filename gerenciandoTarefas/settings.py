@@ -669,3 +669,10 @@ CACHES = {
 # A unicidade é garantida por coluna gerada (migração pgr_gestao.0015).
 SILENCED_SYSTEM_CHECKS = ['models.W036']
 
+CONTENT_SECURITY_POLICY = {
+    "DIRECTIVES": {
+        "img-src": ("'self'", "data:"),
+        "script-src": ("'self'", "https://cdn.jsdelivr.net"),
+    }
+}
+REFERRER_POLICY = "same-origin"

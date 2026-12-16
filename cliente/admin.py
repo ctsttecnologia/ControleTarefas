@@ -17,7 +17,7 @@ class ClienteAdmin(AdminFilialScopedMixin, admin.ModelAdmin):
     )
     list_filter = ('estatus', 'filial', 'logradouro__cidade', 'data_de_inicio')
     search_fields = ('nome', 'razao_social', 'cnpj', 'contrato')
-    readonly_fields = ('data_cadastro', 'data_atualizacao')
+    readonly_fields = ('data_cadastro', 'data_atualizacao', 'filial',)
     actions = ['ativar_clientes', 'desativar_clientes']
     
     fieldsets = (
@@ -38,8 +38,7 @@ class ClienteAdmin(AdminFilialScopedMixin, admin.ModelAdmin):
             'classes': ('collapse',)
         }),
     )
-    readonly_fields = ('filial',) # Impede a edição da filial após a criação.
-    
+        
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('logradouro')
 

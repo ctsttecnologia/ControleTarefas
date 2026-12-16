@@ -2,6 +2,7 @@
 
 {% block title %}Departamentos - Departamento Pessoal{% endblock %}
 
+{% block nav_departamentos %}active{% endblock %}
 {% block dp_content %}
 <!-- Header do Módulo -->
 <div class="module-header d-flex justify-content-between align-items-center flex-wrap">
@@ -10,7 +11,7 @@
         <p>Estruture os setores da empresa</p>
     </div>
     <div class="d-flex gap-2 mt-3 mt-md-0">
-        {% if perms.departamento_pessoal.add_departamento or user.is_superuser %}
+        {% if perms.departamento_pessoal.add_departamento %}
         <a href="{% url 'departamento_pessoal:departamento_form' %}" class="btn btn-header-primary">
             <i class="bi bi-plus-circle me-1"></i> Novo Departamento
         </a>

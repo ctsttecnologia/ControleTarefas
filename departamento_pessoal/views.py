@@ -27,13 +27,13 @@ from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Max, Min, Q
 from django.db.models.functions import ExtractMonth, ExtractYear
 from django.http import HttpResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views import View
 from django.views.generic import (
-    CreateView, DeleteView, DetailView, ListView, TemplateView, UpdateView,
+    CreateView, DeleteView, DetailView, FormView, ListView, TemplateView, UpdateView,
 )
 from core.utils import (
     get_filial_ativa as resolver_filial_ativa,
@@ -48,12 +48,15 @@ from seguranca_trabalho.models import Funcao
 
 from .forms import (
     AdmissaoForm, CargoForm, DepartamentoForm, DocumentoForm, FuncionarioForm,
-    ImportacaoMassaFuncionarioForm, UploadFuncionariosForm,
+    ImportacaoMassaFuncionarioForm, TransferenciaContratoForm, UploadFuncionariosForm,
 )
-from .models import Cargo, Cliente, Departamento, Documento, Filial, Funcionario
+from .models import Cargo, Cliente, Departamento, Documento, Filial, Funcionario, AlocacaoContrato, TransferenciaContrato
 from .services.importacao_massa import gerar_planilha_modelo, processar_planilha
 from django_ratelimit.decorators import ratelimit
 from django.http import Http404
+from django.db.models import Prefetch
+from .services.contratos import trocar_contrato
+
 
 
 logger = logging.getLogger(__name__)
@@ -717,27 +720,63 @@ class FuncionarioCreateView(DPBaseMixin, FilialCreateMixin, CreateView):
             kwargs={'pk': self.object.pk},
         )
 
+    def form_valid(self, form):
+        form.instance._usuario_alocacao = self.request.user
+        form.instance._data_alocacao = form.cleaned_data.get("data_alteracao_contrato")
+        form.instance._obs_alocacao = form.cleaned_data.get("observacao_contrato") or ""
+
+        response = super().form_valid(form)
+
+        return response
 
 class FuncionarioDetailView(DPBaseMixin, DetailView):
-    permission_required = f'{APP_LABEL}.view_detalhe_funcionario' 
+    permission_required = f'{APP_LABEL}.view_detalhe_funcionario'
+    view_all_permissions = (
+        f'{APP_LABEL}.view_all_departamento_pessoal',
+        f'{APP_LABEL}.view_all_funcionario',
+        f'{APP_LABEL}.view_detalhe_funcionario',
+    )
     model = Funcionario
     template_name = 'departamento_pessoal/detalhe_funcionario.html'
     context_object_name = 'funcionario'
+
+    def has_permission(self):
+        """Basta UMA das permissões (detalhe, ver todos da filial ou global)."""
+        user = self.request.user
+        return user.is_authenticated and (user.is_superuser or self.pode_ver_tudo())
 
     def get(self, request, *args, **kwargs):
         try:
             return super().get(request, *args, **kwargs)
         except Http404:
-            messages.warning(request, 'Você não tem permissão para ver os detalhes deste funcionário.')
+            messages.warning(
+                request,
+                'Funcionário não encontrado na filial ativa ou fora do seu escopo de acesso.'
+            )
             return redirect('departamento_pessoal:lista_funcionarios')
 
     def get_queryset(self):
-        qs = super().get_queryset().select_related('usuario', 'cargo', 'departamento')
+        qs = (
+            super().get_queryset()
+            .select_related('usuario', 'cargo', 'departamento', 'funcao', 'cliente', 'filial')
+            .prefetch_related(
+                Prefetch(
+                    'alocacoes',
+                    queryset=AlocacaoContrato.objects
+                        .select_related('cliente', 'registrado_por')
+                        .order_by('-data_inicio', '-criado_em'),
+                ),
+                'documentos_dp',
+            )
+        )
         return self.apply_visibility(qs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['filial_ativa'] = self.get_filial_ativa()
+        context['alocacoes'] = self.object.alocacoes.select_related('registrado_por')
+        context['transferencias'] = self.object.transferencias.select_related(
+            'contrato_origem', 'contrato_destino', 'registrado_por')
         return context
 
 
@@ -749,7 +788,7 @@ class FuncionarioUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
     success_message = '🔄 Dados do funcionário atualizados com sucesso!'
 
     def get_queryset(self):
-        qs = super().get_queryset().select_related('usuario', 'cargo', 'departamento')
+        qs = super().get_queryset().select_related('usuario', 'cargo', 'departamento', 'funcao', 'cliente')
         return self.apply_visibility(qs)
 
     def get_form_kwargs(self):
@@ -769,6 +808,20 @@ class FuncionarioUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
         context['filial_ativa'] = self.get_filial_ativa()
         return context
 
+    def form_valid(self, form):
+        form.instance._usuario_alocacao = self.request.user
+        form.instance._data_alocacao = form.cleaned_data.get("data_alteracao_contrato")
+        form.instance._obs_alocacao = form.cleaned_data.get("observacao_contrato") or ""
+        cliente_antigo_id = form.initial.get('cliente')
+        novo_cliente = form.cleaned_data.get('cliente')
+        response = super().form_valid(form)
+
+        if (novo_cliente.pk if novo_cliente else None) != cliente_antigo_id:
+            trocar_contrato(self.object, novo_cliente, usuario=self.request.user,
+                data_inicio=form.cleaned_data.get('data_alteracao_contrato'),
+                observacao=form.cleaned_data.get('observacao_contrato') or
+                            'Alterado via edição do cadastro')
+        return response
 
 class FuncionarioDeleteView(DPBaseMixin, DeleteView):
     """
@@ -804,6 +857,40 @@ class FuncionarioDeleteView(DPBaseMixin, DeleteView):
             f"🗑️ O funcionário '{nome_completo}' foi EXCLUÍDO PERMANENTEMENTE."
         )
         return response
+
+# views.py
+class TransferirContratoView(DPBaseMixin, FormView):
+    permission_required = f'{APP_LABEL}.change_funcionario'
+    form_class = TransferenciaContratoForm
+    template_name = 'departamento_pessoal/transferir_contrato.html'
+
+    def dispatch(self, request, *args, **kwargs):
+        self.funcionario = get_object_or_404(
+            self.apply_visibility(Funcionario.objects.all()), pk=kwargs['pk']
+        )
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(funcionario=self.funcionario, **kwargs)
+
+    def get_success_url(self):
+        return reverse('departamento_pessoal:detalhe_funcionario',
+                       args=[self.funcionario.pk]) + '#contratos-pane'
+
+    def form_valid(self, form):
+        destino = form.cleaned_data['cliente']
+        if self.funcionario.cliente == destino:
+            form.add_error('cliente', 'O funcionário já está neste contrato.')
+            return self.form_invalid(form)
+
+        trocar_contrato(
+            self.funcionario, destino,
+            data_inicio=form.cleaned_data['data_inicio'],
+            usuario=self.request.user,
+            observacao=form.cleaned_data.get('observacao', ''),
+        )
+        messages.success(self.request, f'{self.funcionario.nome_completo} transferido para {destino}.')
+        return redirect(self.get_success_url())
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1074,128 +1161,83 @@ class PainelDPView(DPBaseMixin, TemplateView):
     permission_required = f'{APP_LABEL}.view_funcionario'
     template_name = 'departamento_pessoal/painel_dp.html'
 
+    STATUS_CORES = {
+        'ATIVO': '#10b981', 'FERIAS': '#f59e0b',
+        'AFASTADO': '#64748b', 'INATIVO': '#ef4444',
+    }
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        
+        context['titulo_pagina'] = 'Painel de RH'
+
         filial = self.get_filial_ativa()
-        if not filial and not self.request.user.is_superuser:
-            context['permission_denied'] = True
+        context['filial_ativa'] = filial
+
+        if not filial and not usuario_ve_todas_filiais(self.request.user):
+            context['sem_filial'] = True
             messages.error(self.request, "Selecione uma filial para visualizar o painel.")
             return context
 
-        # --- Querysets base ---
-        if filial:
-            funcionarios_qs = Funcionario.objects.filter(filial=filial)
-            departamentos_qs = Departamento.objects.filter(filial=filial)
-            cargos_count = Cargo.objects.filter(filial=filial, ativo=True).count()
-        else:
-            funcionarios_qs = Funcionario.objects.all()
-            departamentos_qs = Departamento.objects.all()
-            cargos_count = Cargo.objects.filter(ativo=True).count()
+        funcionarios_qs = self.filter_queryset_by_filial(Funcionario.objects.all())
+        departamentos_qs = self.filter_queryset_by_filial(Departamento.objects.filter(ativo=True))
+        cargos_qs = self.filter_queryset_by_filial(Cargo.objects.filter(ativo=True))
 
-        context['filial_ativa'] = filial
-        context['ultimos_funcionarios'] = funcionarios_qs.select_related(
-            'cargo', 'departamento'
-        ).order_by('-data_admissao')[:5]
+        hoje = timezone.localdate()
+        ativos = funcionarios_qs.filter(status='ATIVO')
 
-        # --- KPIs principais ---
-        context['total_funcionarios_ativos'] = funcionarios_qs.filter(status='ATIVO').count()
-        context['total_departamentos'] = departamentos_qs.filter(ativo=True).count()
-        context['total_cargos'] = cargos_count
-
-        # --- 1. Funcionários por Departamento ---
-        func_por_depto = departamentos_qs.filter(ativo=True).annotate(
-            num_funcionarios=Count(
-                'funcionarios', filter=Q(funcionarios__status='ATIVO')
-            )
-        ).values('nome', 'num_funcionarios').order_by('-num_funcionarios')
-
-        context['depto_labels'] = [d['nome'] for d in func_por_depto]
-        context['depto_data'] = [d['num_funcionarios'] for d in func_por_depto]
-
-        # --- 2. Distribuição por Status ---
-        dist_status = funcionarios_qs.values('status').annotate(
-            total=Count('status')
-        ).order_by('status')
-        status_map = dict(Funcionario.STATUS_CHOICES)
-        context['status_labels'] = [status_map.get(s['status'], s['status']) for s in dist_status]
-        context['status_data'] = [s['total'] for s in dist_status]
-
-        # --- 3. Salário Médio por Cargo (TOP 10) ---
-        salarios_por_cargo = funcionarios_qs.filter(
-            status='ATIVO', salario__gt=0
-        ).values('cargo__nome').annotate(
-            salario_medio=Avg('salario'),
-            total_funcionarios=Count('id'),
-        ).order_by('-salario_medio')[:10]
-
-        context['cargo_salario_labels'] = [item['cargo__nome'] for item in salarios_por_cargo]
-        context['cargo_salario_data'] = [float(item['salario_medio']) for item in salarios_por_cargo]
-
-        # --- 4. Admissões últimos 12 meses ---
-        doze_meses_atras = timezone.now().date() - timedelta(days=365)
-        admissoes_por_mes = funcionarios_qs.filter(
-            data_admissao__gte=doze_meses_atras
-        ).annotate(
-            mes=ExtractMonth('data_admissao'),
-            ano=ExtractYear('data_admissao'),
-        ).values('ano', 'mes').annotate(total=Count('id')).order_by('ano', 'mes')
-
-        context['admissoes_meses_labels'] = [f"{a['mes']}/{a['ano']}" for a in admissoes_por_mes]
-        context['admissoes_meses_data'] = [a['total'] for a in admissoes_por_mes]
-
-        # --- 5. Dispersão Idade vs Salário ---
-        hoje = timezone.now().date()
-        funcionarios_idade_salario = funcionarios_qs.filter(
-            status='ATIVO', data_nascimento__isnull=False, salario__gt=0,
-        ).values('data_nascimento', 'salario', 'sexo')[:50]
-
-        context['dispersao_data'] = [
-            {
-                'x': (hoje - f['data_nascimento']).days // 365,
-                'y': float(f['salario']),
-                'sexo': f['sexo'] or 'N/A',
-            }
-            for f in funcionarios_idade_salario if f['data_nascimento']
-        ]
-
-        # --- 6. Estatísticas Detalhadas ---
-        salarios_ativos = funcionarios_qs.filter(status='ATIVO', salario__gt=0)
-        if salarios_ativos.exists():
-            agg = salarios_ativos.aggregate(
-                medio=Avg('salario'), maximo=Max('salario'), minimo=Min('salario'),
-            )
-            context['salario_medio'] = agg['medio']
-            context['salario_maximo'] = agg['maximo']
-            context['salario_minimo'] = agg['minimo']
-
-            idades = [
-                hoje.year - f.data_nascimento.year - (
-                    (hoje.month, hoje.day) < (f.data_nascimento.month, f.data_nascimento.day)
-                )
-                for f in funcionarios_qs.filter(status='ATIVO', data_nascimento__isnull=False)
-            ]
-            context['idade_media'] = sum(idades) / len(idades) if idades else 0
-        else:
-            context['salario_medio'] = 0
-            context['salario_maximo'] = 0
-            context['salario_minimo'] = 0
-            context['idade_media'] = 0
-
-        # --- 7. Distribuição por Gênero ---
-        dist_genero = funcionarios_qs.filter(status='ATIVO').values('sexo').annotate(
-            total=Count('id')
+        # --- KPIs ---
+        context['total_funcionarios_ativos'] = ativos.count()
+        context['total_departamentos'] = departamentos_qs.count()
+        context['total_cargos'] = cargos_qs.count()
+        context['admissoes_30_dias'] = funcionarios_qs.filter(
+            data_admissao__range=(hoje - timedelta(days=30), hoje)
+        ).count()
+        context['salario_medio'] = (
+            ativos.filter(salario__gt=0).aggregate(m=Avg('salario'))['m'] or 0
         )
-        genero_map = dict(Funcionario.SEXO_CHOICES)
-        context['genero_labels'] = [
-            genero_map.get(g['sexo'], g['sexo'] or 'Não informado') for g in dist_genero
-        ]
-        context['genero_data'] = [g['total'] for g in dist_genero]
 
-        context['titulo_pagina'] = 'Painel de Controle DP - Analytics'
+        # --- Últimos cadastros (CORREÇÃO) ---
+        context['ultimos_funcionarios'] = (
+            funcionarios_qs.select_related('cargo', 'departamento')
+            .order_by('-criado_em', '-data_admissao', '-pk')[:5]
+        )
+
+        # --- Por departamento (só os que têm ativos) ---
+        por_depto = (
+            departamentos_qs.annotate(
+                total=Count('funcionarios', filter=Q(funcionarios__status='ATIVO'))
+            ).filter(total__gt=0).values('nome', 'total').order_by('-total')
+        )
+        context['depto_labels'] = [d['nome'] for d in por_depto]
+        context['depto_data'] = [d['total'] for d in por_depto]
+
+        # --- Status (cor vinculada ao código, não à posição) ---
+        status_map = dict(Funcionario.STATUS_CHOICES)
+        por_status = funcionarios_qs.values('status').annotate(total=Count('id')).order_by('status')
+        context['status_labels'] = [str(status_map.get(s['status'], s['status'])) for s in por_status]
+        context['status_data'] = [s['total'] for s in por_status]
+        context['status_cores'] = [self.STATUS_CORES.get(s['status'], '#94a3b8') for s in por_status]
+
+        # --- Admissões nos últimos 12 meses ---
+        inicio = (hoje.replace(day=1) - timedelta(days=335)).replace(day=1)
+        por_mes = {
+            (a['ano'], a['mes']): a['total']
+            for a in funcionarios_qs.filter(data_admissao__range=(inicio, hoje))
+            .annotate(ano=ExtractYear('data_admissao'), mes=ExtractMonth('data_admissao'))
+            .values('ano', 'mes').annotate(total=Count('id'))
+        }
+        labels, data = [], []
+        ano, mes = inicio.year, inicio.month
+        for _ in range(12):  # preenche meses sem admissão com 0
+            labels.append(f"{mes:02d}/{ano}")
+            data.append(por_mes.get((ano, mes), 0))
+            mes, ano = (1, ano + 1) if mes == 12 else (mes + 1, ano)
+        context['admissoes_labels'] = labels
+        context['admissoes_data'] = data
 
         context['pode_ver_tudo'] = self.pode_ver_tudo()
         return context
+
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

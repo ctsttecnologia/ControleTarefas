@@ -1,0 +1,44 @@
+
+{% extends "departamento_pessoal/_base_dp.html" %}
+
+{% block title %}Transferir Contrato - {{ funcionario.nome_completo }}{% endblock %}
+{% block nav_funcionarios %}active{% endblock %}
+
+{% block dp_content %}
+<div class="module-header d-flex justify-content-between align-items-center flex-wrap mb-4">
+    <div>
+        <h1><i class="bi bi-arrow-left-right me-2"></i>Transferir Contrato</h1>
+        <p class="mb-0">
+            {{ funcionario.nome_completo|upper }} — Atual:
+            <strong>{% if funcionario.cliente %}{{ funcionario.cliente.nome }}{% else %}Sem contrato{% endif %}</strong>
+        </p>
+    </div>
+    <a href="{% url 'departamento_pessoal:detalhe_funcionario' funcionario.pk %}#contratos-pane" class="btn btn-header-secondary">
+        <i class="bi bi-arrow-left me-1"></i> Voltar
+    </a>
+</div>
+
+<div class="content-card">
+    <div class="content-card-body">
+        <form method="post" novalidate>
+            {% csrf_token %}
+            {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+            <div class="row g-3">
+                {% for field in form %}
+                <div class="col-md-{% if field.name == 'observacao' %}12{% else %}6{% endif %}">
+                    <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                    {{ field }}
+                    {% for e in field.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                </div>
+                {% endfor %}
+            </div>
+            <div class="mt-4 d-flex justify-content-end">
+                <button type="submit" class="btn btn-primary rounded-pill">
+                    <i class="bi bi-check-circle me-1"></i> Confirmar Transferência
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+

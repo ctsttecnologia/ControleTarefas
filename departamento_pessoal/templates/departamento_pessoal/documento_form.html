@@ -7,688 +7,481 @@
 
 {% block title %}{% if object %}Editar Documento{% else %}Novo Documento{% endif %}{% endblock %}
 
+
 {% block extra_css %}
 {{ block.super }}
-<style>
-    /* ═══════════════════════════════════════════════════════════
-       VARIÁVEIS DE TEMA — Light/Dark
-       ═══════════════════════════════════════════════════════════ */
-    :root,
-    [data-bs-theme="light"] {
-        --doc-card-bg: #ffffff;
-        --doc-card-border: #e2e6ee;
-        --doc-card-text: #1a1a2e;
-        --doc-card-text-muted: #6b7280;
-        --doc-card-hover-bg: rgba(99, 102, 241, 0.05);
-        --doc-card-active-bg: rgba(99, 102, 241, 0.1);
-        --doc-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-        --doc-card-shadow-hover: 0 4px 12px rgba(99, 102, 241, 0.15);
-        --doc-section-title: var(--bs-primary, #6366f1);
-        --doc-section-border: rgba(99, 102, 241, 0.15);
-        --doc-group-label: #6b7280;
-        --doc-upload-bg: #f8f9fc;
-        --doc-upload-border: #cbd5e1;
-    }
-
-    [data-bs-theme="dark"] {
-        --doc-card-bg: #1e1e2e;
-        --doc-card-border: #2e2e44;
-        --doc-card-text: #e2e4f0;
-        --doc-card-text-muted: #8b8ea8;
-        --doc-card-hover-bg: rgba(99, 102, 241, 0.12);
-        --doc-card-active-bg: rgba(99, 102, 241, 0.18);
-        --doc-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
-        --doc-card-shadow-hover: 0 4px 16px rgba(99, 102, 241, 0.25);
-        --doc-section-title: #818cf8;
-        --doc-section-border: rgba(129, 140, 248, 0.2);
-        --doc-group-label: #8b8ea8;
-        --doc-upload-bg: #252536;
-        --doc-upload-border: #3a3a52;
-    }
-
-    /* ═══════════════════════════════════════════════════════════
-       SELETOR VISUAL DE TIPO — Grid de cards
-       ═══════════════════════════════════════════════════════════ */
-    .doc-selector-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-        gap: 0.6rem;
-    }
-
-    .doc-card {
-        background: var(--doc-card-bg);
-        border: 2px solid var(--doc-card-border);
-        border-radius: 0.6rem;
-        padding: 0.85rem 0.5rem;
-        text-align: center;
-        cursor: pointer;
-        transition: all 0.2s ease;
-        user-select: none;
-        color: var(--doc-card-text);
-        box-shadow: var(--doc-card-shadow);
-        position: relative;
-        overflow: hidden;
-    }
-
-    .doc-card:hover {
-        border-color: var(--bs-primary, #6366f1);
-        background: var(--doc-card-hover-bg);
-        transform: translateY(-2px);
-        box-shadow: var(--doc-card-shadow-hover);
-    }
-
-    .doc-card.active {
-        border-color: var(--bs-primary, #6366f1);
-        background: var(--doc-card-active-bg);
-        color: var(--bs-primary, #6366f1);
-        box-shadow: var(--doc-card-shadow-hover);
-    }
-
-    .doc-card.active::before {
-        content: '';
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 3px;
-        background: var(--bs-primary, #6366f1);
-    }
-
-    .doc-card .doc-icon {
-        font-size: 1.6rem;
-        display: block;
-        margin-bottom: 0.3rem;
-        color: var(--doc-card-text-muted);
-        transition: color 0.2s ease;
-    }
-
-    .doc-card:hover .doc-icon,
-    .doc-card.active .doc-icon {
-        color: var(--bs-primary, #6366f1);
-    }
-
-    .doc-card .doc-label {
-        font-size: 0.78rem;
-        font-weight: 600;
-        line-height: 1.25;
-        color: var(--doc-card-text);
-        transition: color 0.2s ease;
-    }
-
-    .doc-card.active .doc-label {
-        color: var(--bs-primary, #6366f1);
-    }
-
-    /* ═══════════════════════════════════════════════════════════
-       CAMPOS CONDICIONAIS
-       ═══════════════════════════════════════════════════════════ */
-    .campo-condicional { display: none !important; }
-    .campo-condicional.visible { display: block !important; }
-    .campo-condicional.visible.row { display: flex !important; }
-
-    /* ═══════════════════════════════════════════════════════════
-       SEÇÃO DE TIPO — Títulos divisores
-       ═══════════════════════════════════════════════════════════ */
-    .tipo-section-title {
-        font-size: 0.85rem;
-        font-weight: 700;
-        color: var(--doc-section-title);
-        padding: 0.5rem 0;
-        margin: 1.25rem 0 0.75rem 0;
-        border-bottom: 2px solid var(--doc-section-border);
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-    }
-
-    .tipo-section-title:first-of-type {
-        margin-top: 0.5rem;
-    }
-
-    /* ═══════════════════════════════════════════════════════════
-       UPLOAD DE ARQUIVO
-       ═══════════════════════════════════════════════════════════ */
-    .file-upload-wrapper {
-        position: relative;
-        border: 2px dashed var(--doc-upload-border);
-        border-radius: 0.6rem;
-        padding: 1.5rem;
-        text-align: center;
-        background: var(--doc-upload-bg);
-        color: var(--doc-card-text-muted);
-        transition: all 0.2s ease;
-    }
-
-    .file-upload-wrapper:hover {
-        border-color: var(--bs-primary, #6366f1);
-        background: var(--doc-card-hover-bg);
-        color: var(--doc-card-text);
-    }
-
-    .file-upload-wrapper input[type="file"] {
-        position: absolute;
-        inset: 0;
-        opacity: 0;
-        cursor: pointer;
-    }
-
-    /* ═══════════════════════════════════════════════════════════
-       GRUPOS DE TIPOS DE DOCUMENTO
-       ═══════════════════════════════════════════════════════════ */
-    .doc-tipo-group { margin-bottom: 0.75rem; }
-
-    .doc-tipo-group-label {
-        font-size: 0.72rem;
-        text-transform: uppercase;
-        color: var(--doc-group-label);
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        margin-bottom: 0.5rem;
-        display: flex;
-        align-items: center;
-        gap: 0.4rem;
-    }
-
-    /* ═══════════════════════════════════════════════════════════
-       FOCO ACESSÍVEL — Teclado (Tab)
-       ═══════════════════════════════════════════════════════════ */
-    .doc-card:focus-visible {
-        outline: 2px solid var(--bs-primary, #6366f1);
-        outline-offset: 2px;
-    }
-
-    /* ═══════════════════════════════════════════════════════════
-       RESPONSIVO — Mobile
-       ═══════════════════════════════════════════════════════════ */
-    @media (max-width: 575.98px) {
-        .doc-selector-grid {
-            grid-template-columns: repeat(auto-fill, minmax(95px, 1fr));
-            gap: 0.45rem;
-        }
-        .doc-card {
-            padding: 0.7rem 0.4rem;
-        }
-        .doc-card .doc-icon {
-            font-size: 1.4rem;
-        }
-        .doc-card .doc-label {
-            font-size: 0.72rem;
-        }
-    }
-
-    /* ═══════════════════════════════════════════════════════════
-       PREFERÊNCIA DE MOVIMENTO REDUZIDO
-       ═══════════════════════════════════════════════════════════ */
-    @media (prefers-reduced-motion: reduce) {
-        .doc-card,
-        .doc-card .doc-icon,
-        .file-upload-wrapper {
-            transition: none;
-        }
-        .doc-card:hover {
-            transform: none;
-        }
-    }
-</style>
 {% endblock %}
 
+{% block nav_documentos %}active{% endblock %}
 {% block dp_content %}
-<div class="container py-4">
-    <div class="row justify-content-center">
-        <div class="col-lg-8">
-            <div class="card shadow-sm">
-                <div class="card-header bg-light">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <h5 class="mb-0">
-                                <i class="bi bi-file-earmark-plus me-2"></i>
-                                {% if object %}Editar Documento{% else %}Novo Documento{% endif %}
-                            </h5>
-                            {% if funcionario %}
-                                <small class="text-muted">
-                                    Funcionário: <strong>{{ funcionario.nome_completo }}</strong>
-                                </small>
-                            {% endif %}
-                        </div>
-                        {% if perms.departamento_pessoal.view_funcionario or user.is_superuser %}
-                        <a href="{% if funcionario %}{% url 'departamento_pessoal:detalhe_funcionario' pk=funcionario.pk %}{% else %}{% url 'departamento_pessoal:lista_documentos' %}{% endif %}"
-                           class="btn btn-sm btn-outline-secondary">
-                            <i class="bi bi-x-lg"></i>
-                        </a>
+
+<div class="module-header d-flex justify-content-between align-items-center flex-wrap mb-4">
+    <h1 class="h3 mb-0">
+        <i class="bi bi-file-earmark-text text-primary me-2"></i>Documentos
+    </h1>
+    <div>
+        {% if perms.departamento_pessoal.view_documentos %}
+        <a href="{% url 'departamento_pessoal:lista_documentos' %}" class="btn btn-primary">
+            <i class="bi bi-list me-1"></i> Lista de Documento
+        </a>
+        {% endif %}
+    </div>
+</div>
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow-sm">
+            <div class="card-header bg-light">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <h5 class="mb-0">
+                            <i class="bi bi-file-earmark-plus me-2"></i>
+                            {% if object %}Editar Documento{% else %}Novo Documento{% endif %}
+                        </h5>
+                        {% if funcionario %}
+                            <small class="text-muted">
+                                Funcionário: <strong>{{ funcionario.nome_completo }}</strong>
+                            </small>
                         {% endif %}
                     </div>
+                    {% if perms.departamento_pessoal.view_funcionario %}
+                    <a href="{% if funcionario %}{% url 'departamento_pessoal:detalhe_funcionario' pk=funcionario.pk %}{% else %}{% url 'departamento_pessoal:lista_documentos' %}{% endif %}"
+                        class="btn btn-sm btn-outline-secondary">
+                        <i class="bi bi-x-lg"></i>
+                    </a>
+                    {% endif %}
                 </div>
+            </div>
 
-                <div class="card-body p-4">
-                    <form method="post" enctype="multipart/form-data" novalidate id="documentForm">
-                        {% csrf_token %}
-                        {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+            <div class="card-body p-4">
+                <form method="post" enctype="multipart/form-data" novalidate id="documentForm">
+                    {% csrf_token %}
+                    {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
 
-                        {% if form.non_field_errors %}
-                        <div class="alert alert-danger">
-                            <i class="bi bi-exclamation-triangle me-2"></i>
-                            {{ form.non_field_errors|join:", " }}
+                    {% if form.non_field_errors %}
+                    <div class="alert alert-danger">
+                        <i class="bi bi-exclamation-triangle me-2"></i>
+                        {{ form.non_field_errors|join:", " }}
+                    </div>
+                    {% endif %}
+
+                    {% for field in form %}
+                        {% for error in field.errors %}
+                        <div class="alert alert-danger alert-dismissible fade show py-2" role="alert">
+                            <small><strong>{{ field.label }}:</strong> {{ error }}</small>
+                            <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
                         </div>
-                        {% endif %}
-
-                        {% for field in form %}
-                            {% for error in field.errors %}
-                            <div class="alert alert-danger alert-dismissible fade show py-2" role="alert">
-                                <small><strong>{{ field.label }}:</strong> {{ error }}</small>
-                                <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
-                            </div>
-                            {% endfor %}
                         {% endfor %}
+                    {% endfor %}
 
-                        <!-- ═══ FUNCIONÁRIO (se não pré-selecionado) ═══ -->
-                        {% if form.funcionario.field.widget.input_type != 'hidden' and not funcionario %}
-                        <div class="mb-4">
-                            <label class="form-label fw-semibold">
-                                Selecione o Funcionário <span class="text-danger">*</span>
+                    <!-- ═══ FUNCIONÁRIO (se não pré-selecionado) ═══ -->
+                    {% if form.funcionario.field.widget.input_type != 'hidden' and not funcionario %}
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold">
+                            Selecione o Funcionário <span class="text-danger">*</span>
+                        </label>
+                        {% render_field form.funcionario class+="form-select form-select-lg" %}
+                    </div>
+                    {% endif %}
+
+                    <!-- ═══ TIPO DE DOCUMENTO (Seletor Visual) ═══ -->
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold">
+                            Tipo de Documento <span class="text-danger">*</span>
+                        </label>
+                        {% render_field form.tipo_documento class+="d-none" id="id_tipo_documento" %}
+
+                        <!-- Pessoais -->
+                        <div class="doc-tipo-group">
+                            <div class="doc-tipo-group-label">
+                                <i class="bi bi-person me-1"></i> Documentos Pessoais
+                            </div>
+                            <div class="doc-selector-grid">
+                                <div class="doc-card" data-value="CPF">
+                                    <i class="bi bi-person-vcard doc-icon"></i>
+                                    <span class="doc-label">CPF</span>
+                                </div>
+                                <div class="doc-card" data-value="RG">
+                                    <i class="bi bi-person-badge doc-icon"></i>
+                                    <span class="doc-label">RG</span>
+                                </div>
+                                <div class="doc-card" data-value="CNH">
+                                    <i class="bi bi-car-front doc-icon"></i>
+                                    <span class="doc-label">CNH</span>
+                                </div>
+                                <div class="doc-card" data-value="CTPS">
+                                    <i class="bi bi-briefcase-fill doc-icon"></i>
+                                    <span class="doc-label">CTPS</span>
+                                </div>
+                                <div class="doc-card" data-value="PIS">
+                                    <i class="bi bi-123 doc-icon"></i>
+                                    <span class="doc-label">PIS/PASEP</span>
+                                </div>
+                                <div class="doc-card" data-value="TITULO">
+                                    <i class="bi bi-check2-square doc-icon"></i>
+                                    <span class="doc-label">Título Eleitor</span>
+                                </div>
+                                <div class="doc-card" data-value="RESERVISTA">
+                                    <i class="bi bi-shield-check doc-icon"></i>
+                                    <span class="doc-label">Reservista</span>
+                                </div>
+                                <div class="doc-card" data-value="CERTIDAO_NASC">
+                                    <i class="bi bi-file-earmark-person doc-icon"></i>
+                                    <span class="doc-label">Cert. Nascim.</span>
+                                </div>
+                                <div class="doc-card" data-value="CERTIDAO_CAS">
+                                    <i class="bi bi-heart doc-icon"></i>
+                                    <span class="doc-label">Cert. Casam.</span>
+                                </div>
+                                <div class="doc-card" data-value="PASSAPORTE">
+                                    <i class="bi bi-globe doc-icon"></i>
+                                    <span class="doc-label">Passaporte</span>
+                                </div>
+                                <div class="doc-card" data-value="RNE">
+                                    <i class="bi bi-globe2 doc-icon"></i>
+                                    <span class="doc-label">RNE/CRNM</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Profissionais / Saúde -->
+                        <div class="doc-tipo-group mt-3">
+                            <div class="doc-tipo-group-label">
+                                <i class="bi bi-briefcase me-1"></i> Profissionais / Saúde / Treinamentos
+                            </div>
+                            <div class="doc-selector-grid">
+                                <div class="doc-card" data-value="REGISTRO_CLASSE">
+                                    <i class="bi bi-award doc-icon"></i>
+                                    <span class="doc-label">Reg. Classe</span>
+                                </div>
+                                <div class="doc-card" data-value="CERTIFICADO">
+                                    <i class="bi bi-mortarboard doc-icon"></i>
+                                    <span class="doc-label">Certificado</span>
+                                </div>
+                                <div class="doc-card" data-value="ASO">
+                                    <i class="bi bi-heart-pulse doc-icon"></i>
+                                    <span class="doc-label">ASO</span>
+                                </div>
+                                <div class="doc-card" data-value="NR">
+                                    <i class="bi bi-shield-exclamation doc-icon"></i>
+                                    <span class="doc-label">NR</span>
+                                </div>
+                                <div class="doc-card" data-value="COMPROVANTE_END">
+                                    <i class="bi bi-house doc-icon"></i>
+                                    <span class="doc-label">Comp. Endereço</span>
+                                </div>
+                                <div class="doc-card" data-value="COMP_ESCOLAR">
+                                    <i class="bi bi-book doc-icon"></i>
+                                    <span class="doc-label">Comp. Escolar</span>
+                                </div>
+                                <div class="doc-card" data-value="OUTRO">
+                                    <i class="bi bi-file-earmark-text doc-icon"></i>
+                                    <span class="doc-label">Outro</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ═══════════════════════════════════════════════════════ -->
+                    <!-- CAMPOS DINÂMICOS (exibidos conforme tipo selecionado)  -->
+                    <!-- ═══════════════════════════════════════════════════════ -->
+                    <div id="camposDinamicos">
+
+                        <!-- ── CAMPOS COMUNS ── -->
+                        <div class="tipo-section-title campo-condicional"
+                                data-tipos="CPF,RG,CNH,CTPS,PIS,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,OUTRO">
+                            <i class="bi bi-hash me-1"></i> Número do Documento
+                        </div>
+                        <div class="campo-condicional mb-3"
+                                data-tipos="CPF,RG,CNH,CTPS,PIS,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,OUTRO">
+                            <label class="form-label">Número do Documento</label>
+                            <div class="input-group">
+                                <span class="input-group-text"><i class="bi bi-hash"></i></span>
+                                {% render_field form.numero placeholder="Número do documento" %}
+                            </div>
+                        </div>
+
+                        <!-- ── RG — Campos específicos ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="RG">
+                            <i class="bi bi-person-badge me-1"></i> Dados do RG
+                        </div>
+                        <div class="row">
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="RG">
+                                <label class="form-label">Nome da Mãe</label>
+                                {% render_field form.rg_nome_mae placeholder="Nome completo da mãe" %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="RG">
+                                <label class="form-label">Nome do Pai</label>
+                                {% render_field form.rg_nome_pai placeholder="Nome completo do pai" %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="RG">
+                                <label class="form-label">Naturalidade</label>
+                                {% render_field form.rg_naturalidade placeholder="Ex: Belo Horizonte/MG" %}
+                            </div>
+                        </div>
+
+                        <!-- ── CNH — Campos específicos ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="CNH">
+                            <i class="bi bi-car-front me-1"></i> Dados da CNH
+                        </div>
+                        <div class="row">
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="CNH">
+                                <label class="form-label">Categoria <span class="text-danger">*</span></label>
+                                {% render_field form.cnh_categoria %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="CNH">
+                                <label class="form-label">Nº Registro</label>
+                                {% render_field form.cnh_numero_registro placeholder="Nº do registro" %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="CNH">
+                                <label class="form-label">1ª Habilitação</label>
+                                {% render_field form.cnh_primeira_habilitacao %}
+                            </div>
+                        </div>
+                        <div class="campo-condicional mb-3" data-tipos="CNH">
+                            <label class="form-label">Obs. DETRAN</label>
+                            {% render_field form.cnh_observacoes_detran placeholder="Ex: EAR" %}
+                        </div>
+
+                        <!-- ── CTPS — Campos específicos ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="CTPS">
+                            <i class="bi bi-briefcase-fill me-1"></i> Dados da CTPS
+                        </div>
+                        <div class="row">
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="CTPS">
+                                <label class="form-label">Série</label>
+                                {% render_field form.ctps_serie placeholder="Série" %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="CTPS">
+                                <label class="form-label">UF</label>
+                                {% render_field form.ctps_uf %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="CTPS">
+                                <div class="form-check mt-4 pt-2">
+                                    {% render_field form.ctps_digital %}
+                                    <label class="form-check-label" for="{{ form.ctps_digital.id_for_label }}">
+                                        CTPS Digital (sem número físico)
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ── TÍTULO DE ELEITOR — Campos específicos ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="TITULO">
+                            <i class="bi bi-check2-square me-1"></i> Dados do Título de Eleitor
+                        </div>
+                        <div class="row">
+                            <div class="col-md-3 campo-condicional mb-3" data-tipos="TITULO">
+                                <label class="form-label">Zona</label>
+                                {% render_field form.titulo_zona placeholder="Zona" %}
+                            </div>
+                            <div class="col-md-3 campo-condicional mb-3" data-tipos="TITULO">
+                                <label class="form-label">Seção</label>
+                                {% render_field form.titulo_secao placeholder="Seção" %}
+                            </div>
+                            <div class="col-md-6 campo-condicional mb-3" data-tipos="TITULO">
+                                <label class="form-label">Município</label>
+                                {% render_field form.titulo_municipio placeholder="Município" %}
+                            </div>
+                        </div>
+
+                        <!-- ── RESERVISTA ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="RESERVISTA">
+                            <i class="bi bi-shield-check me-1"></i> Dados da Reservista
+                        </div>
+                        <div class="row">
+                            <div class="col-md-6 campo-condicional mb-3" data-tipos="RESERVISTA">
+                                <label class="form-label">Categoria</label>
+                                {% render_field form.reservista_categoria placeholder="Ex: 1ª, 2ª, 3ª" %}
+                            </div>
+                            <div class="col-md-6 campo-condicional mb-3" data-tipos="RESERVISTA">
+                                <label class="form-label">Região Militar</label>
+                                {% render_field form.reservista_regiao_militar placeholder="Ex: 4ª RM" %}
+                            </div>
+                        </div>
+
+                        <!-- ── REGISTRO DE CLASSE ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="REGISTRO_CLASSE">
+                            <i class="bi bi-award me-1"></i> Registro Profissional
+                        </div>
+                        <div class="row">
+                            <div class="col-md-6 campo-condicional mb-3" data-tipos="REGISTRO_CLASSE">
+                                <label class="form-label">Órgão de Classe</label>
+                                {% render_field form.registro_orgao placeholder="Ex: CREA, CRM, OAB" %}
+                            </div>
+                            <div class="col-md-6 campo-condicional mb-3" data-tipos="REGISTRO_CLASSE">
+                                <label class="form-label">Especialidade</label>
+                                {% render_field form.registro_especialidade placeholder="Ex: Engenharia Mecânica" %}
+                            </div>
+                        </div>
+
+                        <!-- ── CERTIFICADO / DIPLOMA ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="CERTIFICADO,COMP_ESCOLAR">
+                            <i class="bi bi-mortarboard me-1"></i> Dados do Certificado
+                        </div>
+                        <div class="row">
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="CERTIFICADO,COMP_ESCOLAR">
+                                <label class="form-label">Nível/Grau</label>
+                                {% render_field form.certificado_nivel %}
+                            </div>
+                            <div class="col-md-8 campo-condicional mb-3" data-tipos="CERTIFICADO">
+                                <label class="form-label">Nome do Curso</label>
+                                {% render_field form.certificado_curso placeholder="Ex: Eng. de Segurança do Trabalho" %}
+                            </div>
+                        </div>
+                        <div class="campo-condicional mb-3" data-tipos="CERTIFICADO,COMP_ESCOLAR">
+                            <label class="form-label">Instituição de Ensino</label>
+                            {% render_field form.certificado_instituicao placeholder="Ex: UFMG, SENAI" %}
+                        </div>
+
+                        <!-- ── ASO ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="ASO">
+                            <i class="bi bi-heart-pulse me-1"></i> Atestado de Saúde Ocupacional
+                        </div>
+                        <div class="row">
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="ASO">
+                                <label class="form-label">Tipo de Exame <span class="text-danger">*</span></label>
+                                {% render_field form.aso_tipo_exame %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="ASO">
+                                <label class="form-label">Resultado</label>
+                                <div class="form-check form-switch mt-2">
+                                    {% render_field form.aso_apto %}
+                                    <label class="form-check-label" for="{{ form.aso_apto.id_for_label }}">
+                                        Apto
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3" data-tipos="ASO">
+                                <label class="form-label">Próximo Exame</label>
+                                {% render_field form.aso_proximo_exame %}
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-6 campo-condicional mb-3" data-tipos="ASO">
+                                <label class="form-label">Médico Responsável</label>
+                                {% render_field form.aso_medico_nome placeholder="Nome do médico" %}
+                            </div>
+                            <div class="col-md-6 campo-condicional mb-3" data-tipos="ASO">
+                                <label class="form-label">CRM</label>
+                                {% render_field form.aso_medico_crm placeholder="Ex: CRM-MG 12345" %}
+                            </div>
+                        </div>
+
+                        <!-- ── NR ── -->
+                        <div class="tipo-section-title campo-condicional" data-tipos="NR">
+                            <i class="bi bi-shield-exclamation me-1"></i> Certificado de NR
+                        </div>
+                        <div class="row">
+                            <div class="col-md-3 campo-condicional mb-3" data-tipos="NR">
+                                <label class="form-label">Nº da NR <span class="text-danger">*</span></label>
+                                {% render_field form.nr_numero placeholder="Ex: NR-10" %}
+                            </div>
+                            <div class="col-md-3 campo-condicional mb-3" data-tipos="NR">
+                                <label class="form-label">Carga Horária (h)</label>
+                                {% render_field form.nr_carga_horaria placeholder="Ex: 40" %}
+                            </div>
+                            <div class="col-md-6 campo-condicional mb-3" data-tipos="NR">
+                                <label class="form-label">Instituição</label>
+                                {% render_field form.nr_instituicao placeholder="Empresa ou instituição" %}
+                            </div>
+                        </div>
+
+                        <!-- ── PASSAPORTE ── -->
+                        <div class="campo-condicional mb-3" data-tipos="PASSAPORTE">
+                            <label class="form-label">País de Emissão</label>
+                            {% render_field form.passaporte_pais_emissao placeholder="Brasil" %}
+                        </div>
+
+                        <!-- ── OUTRO ── -->
+                        <div class="campo-condicional mb-3" data-tipos="OUTRO">
+                            <label class="form-label">
+                                Descrição do Documento <span class="text-danger">*</span>
                             </label>
-                            {% render_field form.funcionario class+="form-select form-select-lg" %}
+                            {% render_field form.outro_descricao placeholder="Descreva o tipo de documento" %}
+                        </div>
+
+                        <!-- ═══ CAMPOS COMUNS: DATAS + ÓRGÃO EXPEDIDOR ═══ -->
+                        <div class="tipo-section-title campo-condicional"
+                                data-tipos="RG,CNH,CTPS,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,CERTIFICADO,ASO,NR,COMPROVANTE_END,COMP_ESCOLAR,OUTRO">
+                            <i class="bi bi-calendar3 me-1"></i> Datas e Expedição
+                        </div>
+                        <div class="row">
+                            <div class="col-md-4 campo-condicional mb-3"
+                                    data-tipos="RG,CNH,CTPS,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,CERTIFICADO,ASO,NR,COMPROVANTE_END,COMP_ESCOLAR,OUTRO">
+                                <label class="form-label">Data de Emissão</label>
+                                {% render_field form.data_emissao %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3"
+                                    data-tipos="CNH,PASSAPORTE,RNE,REGISTRO_CLASSE,NR,OUTRO">
+                                <label class="form-label">Data de Validade</label>
+                                {% render_field form.data_validade %}
+                            </div>
+                            <div class="col-md-4 campo-condicional mb-3"
+                                    data-tipos="RG,CNH,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,RNE">
+                                <label class="form-label">Órgão Expedidor</label>
+                                {% render_field form.orgao_expedidor placeholder="Ex: SSP, DETRAN" %}
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-4 campo-condicional mb-3"
+                                    data-tipos="RG,CNH,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,REGISTRO_CLASSE">
+                                <label class="form-label">UF</label>
+                                {% render_field form.uf_expedidor %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ═══ OBSERVAÇÕES (sempre visível quando um tipo é selecionado) ═══ -->
+                    <div class="campo-condicional mb-3"
+                            data-tipos="CPF,RG,CNH,CTPS,PIS,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,CERTIFICADO,ASO,NR,COMPROVANTE_END,COMP_ESCOLAR,OUTRO">
+                        <label class="form-label">Observações</label>
+                        {% render_field form.observacoes placeholder="Observações adicionais (opcional)" %}
+                    </div>
+
+                    <!-- ═══ UPLOAD DE ARQUIVO ═══ -->
+                    <div class="campo-condicional mb-4"
+                            data-tipos="CPF,RG,CNH,CTPS,PIS,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,CERTIFICADO,ASO,NR,COMPROVANTE_END,COMP_ESCOLAR,OUTRO">
+                        <label class="form-label fw-semibold">Anexar Arquivo</label>
+                        <div class="file-upload-wrapper" id="dropZone">
+                            <i class="bi bi-cloud-arrow-up display-5 text-primary"></i>
+                            <p class="mb-1" id="fileName">Clique ou arraste o arquivo aqui</p>
+                            <small class="text-muted">PDF ou imagem (máx. 10MB)</small>
+                            {% render_field form.anexo id="fileInput" %}
+                        </div>
+
+                        {% if object.anexo %}
+                        <div class="mt-2 p-2 bg-light rounded d-flex align-items-center justify-content-between">
+                            <small class="text-muted">
+                                <i class="bi bi-paperclip me-1"></i>
+                                {% secure_url object "anexo" as anexo_url %}
+                                Atual: <a href="{{ anexo_url }}" target="_blank">
+                                    {{ object.anexo.name|truncatechars:30 }}
+                                </a>
+                            </small>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox"
+                                        name="anexo-clear" id="anexo-clear_id">
+                                <label class="form-check-label small text-danger"
+                                        for="anexo-clear_id">Remover</label>
+                            </div>
                         </div>
                         {% endif %}
+                    </div>
 
-                        <!-- ═══ TIPO DE DOCUMENTO (Seletor Visual) ═══ -->
-                        <div class="mb-4">
-                            <label class="form-label fw-semibold">
-                                Tipo de Documento <span class="text-danger">*</span>
-                            </label>
-                            {% render_field form.tipo_documento class+="d-none" id="id_tipo_documento" %}
-
-                            <!-- Pessoais -->
-                            <div class="doc-tipo-group">
-                                <div class="doc-tipo-group-label">
-                                    <i class="bi bi-person me-1"></i> Documentos Pessoais
-                                </div>
-                                <div class="doc-selector-grid">
-                                    <div class="doc-card" data-value="CPF">
-                                        <i class="bi bi-person-vcard doc-icon"></i>
-                                        <span class="doc-label">CPF</span>
-                                    </div>
-                                    <div class="doc-card" data-value="RG">
-                                        <i class="bi bi-person-badge doc-icon"></i>
-                                        <span class="doc-label">RG</span>
-                                    </div>
-                                    <div class="doc-card" data-value="CNH">
-                                        <i class="bi bi-car-front doc-icon"></i>
-                                        <span class="doc-label">CNH</span>
-                                    </div>
-                                    <div class="doc-card" data-value="CTPS">
-                                        <i class="bi bi-briefcase-fill doc-icon"></i>
-                                        <span class="doc-label">CTPS</span>
-                                    </div>
-                                    <div class="doc-card" data-value="PIS">
-                                        <i class="bi bi-123 doc-icon"></i>
-                                        <span class="doc-label">PIS/PASEP</span>
-                                    </div>
-                                    <div class="doc-card" data-value="TITULO">
-                                        <i class="bi bi-check2-square doc-icon"></i>
-                                        <span class="doc-label">Título Eleitor</span>
-                                    </div>
-                                    <div class="doc-card" data-value="RESERVISTA">
-                                        <i class="bi bi-shield-check doc-icon"></i>
-                                        <span class="doc-label">Reservista</span>
-                                    </div>
-                                    <div class="doc-card" data-value="CERTIDAO_NASC">
-                                        <i class="bi bi-file-earmark-person doc-icon"></i>
-                                        <span class="doc-label">Cert. Nascim.</span>
-                                    </div>
-                                    <div class="doc-card" data-value="CERTIDAO_CAS">
-                                        <i class="bi bi-heart doc-icon"></i>
-                                        <span class="doc-label">Cert. Casam.</span>
-                                    </div>
-                                    <div class="doc-card" data-value="PASSAPORTE">
-                                        <i class="bi bi-globe doc-icon"></i>
-                                        <span class="doc-label">Passaporte</span>
-                                    </div>
-                                    <div class="doc-card" data-value="RNE">
-                                        <i class="bi bi-globe2 doc-icon"></i>
-                                        <span class="doc-label">RNE/CRNM</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Profissionais / Saúde -->
-                            <div class="doc-tipo-group mt-3">
-                                <div class="doc-tipo-group-label">
-                                    <i class="bi bi-briefcase me-1"></i> Profissionais / Saúde / Treinamentos
-                                </div>
-                                <div class="doc-selector-grid">
-                                    <div class="doc-card" data-value="REGISTRO_CLASSE">
-                                        <i class="bi bi-award doc-icon"></i>
-                                        <span class="doc-label">Reg. Classe</span>
-                                    </div>
-                                    <div class="doc-card" data-value="CERTIFICADO">
-                                        <i class="bi bi-mortarboard doc-icon"></i>
-                                        <span class="doc-label">Certificado</span>
-                                    </div>
-                                    <div class="doc-card" data-value="ASO">
-                                        <i class="bi bi-heart-pulse doc-icon"></i>
-                                        <span class="doc-label">ASO</span>
-                                    </div>
-                                    <div class="doc-card" data-value="NR">
-                                        <i class="bi bi-shield-exclamation doc-icon"></i>
-                                        <span class="doc-label">NR</span>
-                                    </div>
-                                    <div class="doc-card" data-value="COMPROVANTE_END">
-                                        <i class="bi bi-house doc-icon"></i>
-                                        <span class="doc-label">Comp. Endereço</span>
-                                    </div>
-                                    <div class="doc-card" data-value="COMP_ESCOLAR">
-                                        <i class="bi bi-book doc-icon"></i>
-                                        <span class="doc-label">Comp. Escolar</span>
-                                    </div>
-                                    <div class="doc-card" data-value="OUTRO">
-                                        <i class="bi bi-file-earmark-text doc-icon"></i>
-                                        <span class="doc-label">Outro</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- ═══════════════════════════════════════════════════════ -->
-                        <!-- CAMPOS DINÂMICOS (exibidos conforme tipo selecionado)  -->
-                        <!-- ═══════════════════════════════════════════════════════ -->
-                        <div id="camposDinamicos">
-
-                            <!-- ── CAMPOS COMUNS ── -->
-                            <div class="tipo-section-title campo-condicional"
-                                 data-tipos="CPF,RG,CNH,CTPS,PIS,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,OUTRO">
-                                <i class="bi bi-hash me-1"></i> Número do Documento
-                            </div>
-                            <div class="campo-condicional mb-3"
-                                 data-tipos="CPF,RG,CNH,CTPS,PIS,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,OUTRO">
-                                <label class="form-label">Número do Documento</label>
-                                <div class="input-group">
-                                    <span class="input-group-text"><i class="bi bi-hash"></i></span>
-                                    {% render_field form.numero placeholder="Número do documento" %}
-                                </div>
-                            </div>
-
-                            <!-- ── RG — Campos específicos ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="RG">
-                                <i class="bi bi-person-badge me-1"></i> Dados do RG
-                            </div>
-                            <div class="row">
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="RG">
-                                    <label class="form-label">Nome da Mãe</label>
-                                    {% render_field form.rg_nome_mae placeholder="Nome completo da mãe" %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="RG">
-                                    <label class="form-label">Nome do Pai</label>
-                                    {% render_field form.rg_nome_pai placeholder="Nome completo do pai" %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="RG">
-                                    <label class="form-label">Naturalidade</label>
-                                    {% render_field form.rg_naturalidade placeholder="Ex: Belo Horizonte/MG" %}
-                                </div>
-                            </div>
-
-                            <!-- ── CNH — Campos específicos ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="CNH">
-                                <i class="bi bi-car-front me-1"></i> Dados da CNH
-                            </div>
-                            <div class="row">
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="CNH">
-                                    <label class="form-label">Categoria <span class="text-danger">*</span></label>
-                                    {% render_field form.cnh_categoria %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="CNH">
-                                    <label class="form-label">Nº Registro</label>
-                                    {% render_field form.cnh_numero_registro placeholder="Nº do registro" %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="CNH">
-                                    <label class="form-label">1ª Habilitação</label>
-                                    {% render_field form.cnh_primeira_habilitacao %}
-                                </div>
-                            </div>
-                            <div class="campo-condicional mb-3" data-tipos="CNH">
-                                <label class="form-label">Obs. DETRAN</label>
-                                {% render_field form.cnh_observacoes_detran placeholder="Ex: EAR" %}
-                            </div>
-
-                            <!-- ── CTPS — Campos específicos ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="CTPS">
-                                <i class="bi bi-briefcase-fill me-1"></i> Dados da CTPS
-                            </div>
-                            <div class="row">
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="CTPS">
-                                    <label class="form-label">Série</label>
-                                    {% render_field form.ctps_serie placeholder="Série" %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="CTPS">
-                                    <label class="form-label">UF</label>
-                                    {% render_field form.ctps_uf %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="CTPS">
-                                    <div class="form-check mt-4 pt-2">
-                                        {% render_field form.ctps_digital %}
-                                        <label class="form-check-label" for="{{ form.ctps_digital.id_for_label }}">
-                                            CTPS Digital (sem número físico)
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- ── TÍTULO DE ELEITOR — Campos específicos ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="TITULO">
-                                <i class="bi bi-check2-square me-1"></i> Dados do Título de Eleitor
-                            </div>
-                            <div class="row">
-                                <div class="col-md-3 campo-condicional mb-3" data-tipos="TITULO">
-                                    <label class="form-label">Zona</label>
-                                    {% render_field form.titulo_zona placeholder="Zona" %}
-                                </div>
-                                <div class="col-md-3 campo-condicional mb-3" data-tipos="TITULO">
-                                    <label class="form-label">Seção</label>
-                                    {% render_field form.titulo_secao placeholder="Seção" %}
-                                </div>
-                                <div class="col-md-6 campo-condicional mb-3" data-tipos="TITULO">
-                                    <label class="form-label">Município</label>
-                                    {% render_field form.titulo_municipio placeholder="Município" %}
-                                </div>
-                            </div>
-
-                            <!-- ── RESERVISTA ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="RESERVISTA">
-                                <i class="bi bi-shield-check me-1"></i> Dados da Reservista
-                            </div>
-                            <div class="row">
-                                <div class="col-md-6 campo-condicional mb-3" data-tipos="RESERVISTA">
-                                    <label class="form-label">Categoria</label>
-                                    {% render_field form.reservista_categoria placeholder="Ex: 1ª, 2ª, 3ª" %}
-                                </div>
-                                <div class="col-md-6 campo-condicional mb-3" data-tipos="RESERVISTA">
-                                    <label class="form-label">Região Militar</label>
-                                    {% render_field form.reservista_regiao_militar placeholder="Ex: 4ª RM" %}
-                                </div>
-                            </div>
-
-                            <!-- ── REGISTRO DE CLASSE ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="REGISTRO_CLASSE">
-                                <i class="bi bi-award me-1"></i> Registro Profissional
-                            </div>
-                            <div class="row">
-                                <div class="col-md-6 campo-condicional mb-3" data-tipos="REGISTRO_CLASSE">
-                                    <label class="form-label">Órgão de Classe</label>
-                                    {% render_field form.registro_orgao placeholder="Ex: CREA, CRM, OAB" %}
-                                </div>
-                                <div class="col-md-6 campo-condicional mb-3" data-tipos="REGISTRO_CLASSE">
-                                    <label class="form-label">Especialidade</label>
-                                    {% render_field form.registro_especialidade placeholder="Ex: Engenharia Mecânica" %}
-                                </div>
-                            </div>
-
-                            <!-- ── CERTIFICADO / DIPLOMA ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="CERTIFICADO,COMP_ESCOLAR">
-                                <i class="bi bi-mortarboard me-1"></i> Dados do Certificado
-                            </div>
-                            <div class="row">
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="CERTIFICADO,COMP_ESCOLAR">
-                                    <label class="form-label">Nível/Grau</label>
-                                    {% render_field form.certificado_nivel %}
-                                </div>
-                                <div class="col-md-8 campo-condicional mb-3" data-tipos="CERTIFICADO">
-                                    <label class="form-label">Nome do Curso</label>
-                                    {% render_field form.certificado_curso placeholder="Ex: Eng. de Segurança do Trabalho" %}
-                                </div>
-                            </div>
-                            <div class="campo-condicional mb-3" data-tipos="CERTIFICADO,COMP_ESCOLAR">
-                                <label class="form-label">Instituição de Ensino</label>
-                                {% render_field form.certificado_instituicao placeholder="Ex: UFMG, SENAI" %}
-                            </div>
-
-                            <!-- ── ASO ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="ASO">
-                                <i class="bi bi-heart-pulse me-1"></i> Atestado de Saúde Ocupacional
-                            </div>
-                            <div class="row">
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="ASO">
-                                    <label class="form-label">Tipo de Exame <span class="text-danger">*</span></label>
-                                    {% render_field form.aso_tipo_exame %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="ASO">
-                                    <label class="form-label">Resultado</label>
-                                    <div class="form-check form-switch mt-2">
-                                        {% render_field form.aso_apto %}
-                                        <label class="form-check-label" for="{{ form.aso_apto.id_for_label }}">
-                                            Apto
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3" data-tipos="ASO">
-                                    <label class="form-label">Próximo Exame</label>
-                                    {% render_field form.aso_proximo_exame %}
-                                </div>
-                            </div>
-                            <div class="row">
-                                <div class="col-md-6 campo-condicional mb-3" data-tipos="ASO">
-                                    <label class="form-label">Médico Responsável</label>
-                                    {% render_field form.aso_medico_nome placeholder="Nome do médico" %}
-                                </div>
-                                <div class="col-md-6 campo-condicional mb-3" data-tipos="ASO">
-                                    <label class="form-label">CRM</label>
-                                    {% render_field form.aso_medico_crm placeholder="Ex: CRM-MG 12345" %}
-                                </div>
-                            </div>
-
-                            <!-- ── NR ── -->
-                            <div class="tipo-section-title campo-condicional" data-tipos="NR">
-                                <i class="bi bi-shield-exclamation me-1"></i> Certificado de NR
-                            </div>
-                            <div class="row">
-                                <div class="col-md-3 campo-condicional mb-3" data-tipos="NR">
-                                    <label class="form-label">Nº da NR <span class="text-danger">*</span></label>
-                                    {% render_field form.nr_numero placeholder="Ex: NR-10" %}
-                                </div>
-                                <div class="col-md-3 campo-condicional mb-3" data-tipos="NR">
-                                    <label class="form-label">Carga Horária (h)</label>
-                                    {% render_field form.nr_carga_horaria placeholder="Ex: 40" %}
-                                </div>
-                                <div class="col-md-6 campo-condicional mb-3" data-tipos="NR">
-                                    <label class="form-label">Instituição</label>
-                                    {% render_field form.nr_instituicao placeholder="Empresa ou instituição" %}
-                                </div>
-                            </div>
-
-                            <!-- ── PASSAPORTE ── -->
-                            <div class="campo-condicional mb-3" data-tipos="PASSAPORTE">
-                                <label class="form-label">País de Emissão</label>
-                                {% render_field form.passaporte_pais_emissao placeholder="Brasil" %}
-                            </div>
-
-                            <!-- ── OUTRO ── -->
-                            <div class="campo-condicional mb-3" data-tipos="OUTRO">
-                                <label class="form-label">
-                                    Descrição do Documento <span class="text-danger">*</span>
-                                </label>
-                                {% render_field form.outro_descricao placeholder="Descreva o tipo de documento" %}
-                            </div>
-
-                            <!-- ═══ CAMPOS COMUNS: DATAS + ÓRGÃO EXPEDIDOR ═══ -->
-                            <div class="tipo-section-title campo-condicional"
-                                 data-tipos="RG,CNH,CTPS,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,CERTIFICADO,ASO,NR,COMPROVANTE_END,COMP_ESCOLAR,OUTRO">
-                                <i class="bi bi-calendar3 me-1"></i> Datas e Expedição
-                            </div>
-                            <div class="row">
-                                <div class="col-md-4 campo-condicional mb-3"
-                                     data-tipos="RG,CNH,CTPS,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,CERTIFICADO,ASO,NR,COMPROVANTE_END,COMP_ESCOLAR,OUTRO">
-                                    <label class="form-label">Data de Emissão</label>
-                                    {% render_field form.data_emissao %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3"
-                                     data-tipos="CNH,PASSAPORTE,RNE,REGISTRO_CLASSE,NR,OUTRO">
-                                    <label class="form-label">Data de Validade</label>
-                                    {% render_field form.data_validade %}
-                                </div>
-                                <div class="col-md-4 campo-condicional mb-3"
-                                     data-tipos="RG,CNH,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,RNE">
-                                    <label class="form-label">Órgão Expedidor</label>
-                                    {% render_field form.orgao_expedidor placeholder="Ex: SSP, DETRAN" %}
-                                </div>
-                            </div>
-                            <div class="row">
-                                <div class="col-md-4 campo-condicional mb-3"
-                                     data-tipos="RG,CNH,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,REGISTRO_CLASSE">
-                                    <label class="form-label">UF</label>
-                                    {% render_field form.uf_expedidor %}
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- ═══ OBSERVAÇÕES (sempre visível quando um tipo é selecionado) ═══ -->
-                        <div class="campo-condicional mb-3"
-                             data-tipos="CPF,RG,CNH,CTPS,PIS,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,CERTIFICADO,ASO,NR,COMPROVANTE_END,COMP_ESCOLAR,OUTRO">
-                            <label class="form-label">Observações</label>
-                            {% render_field form.observacoes placeholder="Observações adicionais (opcional)" %}
-                        </div>
-
-                        <!-- ═══ UPLOAD DE ARQUIVO ═══ -->
-                        <div class="campo-condicional mb-4"
-                             data-tipos="CPF,RG,CNH,CTPS,PIS,TITULO,RESERVISTA,CERTIDAO_NASC,CERTIDAO_CAS,PASSAPORTE,RNE,REGISTRO_CLASSE,CERTIFICADO,ASO,NR,COMPROVANTE_END,COMP_ESCOLAR,OUTRO">
-                            <label class="form-label fw-semibold">Anexar Arquivo</label>
-                            <div class="file-upload-wrapper" id="dropZone">
-                                <i class="bi bi-cloud-arrow-up display-5 text-primary"></i>
-                                <p class="mb-1" id="fileName">Clique ou arraste o arquivo aqui</p>
-                                <small class="text-muted">PDF ou imagem (máx. 10MB)</small>
-                                {% render_field form.anexo id="fileInput" %}
-                            </div>
-
-                            {% if object.anexo %}
-                            <div class="mt-2 p-2 bg-light rounded d-flex align-items-center justify-content-between">
-                                <small class="text-muted">
-                                    <i class="bi bi-paperclip me-1"></i>
-                                    {% secure_url object "anexo" as anexo_url %}
-                                    Atual: <a href="{{ anexo_url }}" target="_blank">
-                                        {{ object.anexo.name|truncatechars:30 }}
-                                    </a>
-                                </small>
-                                <div class="form-check form-switch mb-0">
-                                    <input class="form-check-input" type="checkbox"
-                                           name="anexo-clear" id="anexo-clear_id">
-                                    <label class="form-check-label small text-danger"
-                                           for="anexo-clear_id">Remover</label>
-                                </div>
-                            </div>
-                            {% endif %}
-                        </div>
-
-                        <!-- ═══ BOTÕES ═══ -->
-                        <div class="d-flex justify-content-end gap-2 pt-3 border-top">
-                             {% if perms.departamento_pessoal.view_funcionario or user.is_superuser %}
-                            <a href="{% if funcionario %}{% url 'departamento_pessoal:detalhe_funcionario' pk=funcionario.pk %}{% else %}{% url 'departamento_pessoal:lista_documentos' %}{% endif %}"
-                               class="btn btn-secondary">Cancelar
-                            </a>
-                            {% endif %}
-                             {% if perms.departamento_pessoal.add_documento or perms.departamento_pessoal.change_documento or user.is_superuser %}
-                            <button type="submit" class="btn btn-primary px-4" id="btnSalvarDoc">
-                                <i class="bi bi-check-lg me-1"></i> Salvar Documento
-                            </button>
-                            {% endif %}
-                        </div>
-                    </form>
-                </div>
+                    <!-- ═══ BOTÕES ═══ -->
+                    <div class="d-flex justify-content-end gap-2 pt-3 border-top">
+                            {% if perms.departamento_pessoal.view_funcionario or user.is_superuser %}
+                        <a href="{% if funcionario %}{% url 'departamento_pessoal:detalhe_funcionario' pk=funcionario.pk %}{% else %}{% url 'departamento_pessoal:lista_documentos' %}{% endif %}"
+                            class="btn btn-secondary">Cancelar
+                        </a>
+                        {% endif %}
+                            {% if perms.departamento_pessoal.add_documento or perms.departamento_pessoal.change_documento or user.is_superuser %}
+                        <button type="submit" class="btn btn-primary px-4" id="btnSalvarDoc">
+                            <i class="bi bi-check-lg me-1"></i> Salvar Documento
+                        </button>
+                        {% endif %}
+                    </div>
+                </form>
             </div>
         </div>
     </div>

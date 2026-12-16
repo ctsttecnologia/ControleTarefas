@@ -5,152 +5,16 @@
 
 {% block title %}{{ titulo_pagina }}{% endblock %}
 
-{% block extra_head %}
-<style>
-    /* ═══════════════════════════════════════════════════════════
-       FORM FUNCIONÁRIO — usa variáveis do tema global
-       ═══════════════════════════════════════════════════════════ */
+{% block extra_head %} {% endblock %}
 
-    /* Divisor de seção */
-    .form-section-title {
-        font-size: 0.78rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: var(--bs-primary);
-        margin: 1.5rem 0 1rem;
-        padding-bottom: 0.5rem;
-        border-bottom: 2px solid var(--bs-border-color);
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
-    .form-section-title:first-child {
-        margin-top: 0;
-    }
-
-    /* ── Upload de foto: avatar + botão estilizado ── */
-    .photo-upload-wrapper {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-        padding: 1rem;
-        background-color: var(--surface-subtle);
-        border: 1px dashed var(--bs-border-color);
-        border-radius: 10px;
-        transition: border-color 0.2s, background-color 0.2s;
-    }
-    .photo-upload-wrapper:hover {
-        border-color: var(--bs-primary);
-        background-color: var(--surface-hover);
-    }
-    .photo-preview {
-        width: 90px;
-        height: 110px;
-        border-radius: 8px;
-        background-color: var(--bs-tertiary-bg);
-        border: 1px solid var(--bs-border-color);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        overflow: hidden;
-        flex-shrink: 0;
-        color: var(--bs-text-muted);
-    }
-    .photo-preview img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-    .photo-preview i {
-        font-size: 2.5rem;
-    }
-    .photo-upload-info {
-        flex: 1;
-        min-width: 0;
-    }
-    .photo-upload-info .form-control[type="file"] {
-        max-width: 360px;
-    }
-    .photo-upload-hint {
-        font-size: 0.78rem;
-        color: var(--bs-text-muted);
-        margin-top: 0.4rem;
-    }
-
-    /* ── Inputs de data: ícone do calendário adaptativo ── */
-    input[type="date"].form-control {
-        min-height: calc(1.5em + 1rem + 2px);
-    }
-    input[type="date"]::-webkit-calendar-picker-indicator {
-        cursor: pointer;
-        opacity: 0.7;
-        transition: opacity 0.15s;
-        padding: 0.15rem;
-        border-radius: 4px;
-    }
-    input[type="date"]::-webkit-calendar-picker-indicator:hover {
-        opacity: 1;
-        background-color: rgba(var(--bs-primary-rgb), 0.15);
-    }
-    [data-bs-theme="dark"] input[type="date"]::-webkit-calendar-picker-indicator {
-        filter: invert(0.85);
-    }
-
-    /* ── Form labels: tom suave, bem alinhados ── */
-    .form-label {
-        font-size: 0.875rem;
-        font-weight: 500;
-        margin-bottom: 0.4rem;
-        color: var(--bs-body-color);
-    }
-
-    /* ── Asterisco de obrigatório padronizado ── */
-    .required-mark {
-        color: #dc3545;
-        font-weight: 700;
-        margin-left: 2px;
-    }
-
-    /* ── Rodapé sticky do form ── */
-    .form-footer {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 0.75rem;
-        margin-top: 2rem;
-        padding-top: 1.25rem;
-        border-top: 1px solid var(--bs-border-color);
-    }
-
-    /* ── Erro de campo: visual mais limpo ── */
-    .field-error {
-        font-size: 0.8rem;
-        color: #dc3545;
-        margin-top: 0.25rem;
-        display: flex;
-        align-items: center;
-        gap: 0.3rem;
-    }
-
-    /* ── Estado disabled (data demissão quando ativo) ── */
-    .form-control:disabled,
-    .form-select:disabled {
-        background-color: var(--surface-muted);
-        opacity: 0.7;
-    }
-</style>
-{% endblock %}
-
+{% block nav_funcionarios %}active{% endblock %}
 {% block dp_content %}
 <div class="module-header d-flex justify-content-between align-items-center mb-4">
     <h1>
         <i class="bi bi-person-{% if object %}gear{% else %}plus{% endif %} me-2"></i>
         {{ titulo_pagina }}
     </h1>
-    <a href="{% url 'departamento_pessoal:importacao_massa_funcionarios' %}"
-        class="btn btn-outline-secundary btn-sm-3">
+    <a href="{% url 'departamento_pessoal:importacao_massa_funcionarios' %}" class="btn btn-primary">
         <i class="bi bi-arrow-repeat me-1"></i>Importação em Massa
     </a>
 </div>

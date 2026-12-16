@@ -1,9 +1,10 @@
-
 # departamento_pessoal/admin.py
 
+from django import forms
 from django.contrib import admin
+from django.utils import timezone
 from django.utils.html import format_html
-from .models import Departamento, Cargo, Funcionario, Documento
+from .models import Departamento, Cargo, Funcionario, Documento, AlocacaoContrato
 from core.mixins import AdminFilialScopedMixin, ChangeFilialAdminMixin
 
 
@@ -21,6 +22,38 @@ class DocumentoInline(admin.TabularInline):
     show_change_link = True
     fields = ('tipo_documento', 'numero', 'data_emissao', 'data_validade', 'anexo')
     exclude = ('filial',)
+
+
+class AlocacaoContratoInline(admin.TabularInline):
+    """Histórico somente leitura: é gerado automaticamente pelo Funcionario.save()."""
+    model = AlocacaoContrato
+    fk_name = 'funcionario'
+    extra = 0
+    can_delete = False
+    ordering = ('-data_inicio', '-criado_em')
+    fields = ('cliente_nome', 'data_inicio', 'data_fim', 'periodo', 'situacao',
+              'observacao', 'registrado_por', 'criado_em')
+    readonly_fields = fields
+    verbose_name_plural = 'Histórico de Contratos / Locais de Prestação'
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('cliente', 'registrado_por')
+
+    @admin.display(description='Período')
+    def periodo(self, obj):
+        return f'{obj.dias} dia(s)'
+
+    @admin.display(description='Status')
+    def situacao(self, obj):
+        if obj.ativa:
+            return format_html('<span style="color:#198754;font-weight:600;">● Atual</span>')
+        return format_html('<span style="color:#6c757d;">Encerrado</span>')
 
 
 # ─────────────────────────────────────────────
@@ -51,18 +84,57 @@ class CargoAdmin(AdminFilialScopedMixin, ChangeFilialAdminMixin, admin.ModelAdmi
 # Funcionário
 # ─────────────────────────────────────────────
 
+class FuncionarioAdminForm(forms.ModelForm):
+    data_alteracao_contrato = forms.DateField(
+        label='Data da alteração de contrato',
+        required=False,
+        widget=forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
+        help_text='Usada apenas se o Cliente/Contrato for alterado. Padrão: hoje.',
+    )
+    observacao_contrato = forms.CharField(
+        label='Motivo da alteração', required=False, max_length=255,
+    )
+
+    class Meta:
+        model = Funcionario
+        fields = '__all__'
+
+    def clean(self):
+        cleaned = super().clean()
+        data = cleaned.get('data_alteracao_contrato')
+        if not data or 'cliente' not in self.changed_data:
+            return cleaned
+
+        if data > timezone.localdate():
+            self.add_error('data_alteracao_contrato', 'A data não pode ser futura.')
+
+        admissao = cleaned.get('data_admissao')
+        if admissao and data < admissao:
+            self.add_error('data_alteracao_contrato', 'A data não pode ser anterior à admissão.')
+
+        if self.instance.pk:
+            atual = self.instance.alocacoes.filter(data_fim__isnull=True).first()
+            if atual and data < atual.data_inicio:
+                self.add_error(
+                    'data_alteracao_contrato',
+                    f'Deve ser igual ou posterior a {atual.data_inicio:%d/%m/%Y}.',
+                )
+        return cleaned
+
+
 @admin.register(Funcionario)
 class FuncionarioAdmin(AdminFilialScopedMixin, ChangeFilialAdminMixin, admin.ModelAdmin):
-    inlines = [DocumentoInline]
+    form = FuncionarioAdminForm
+    inlines = [AlocacaoContratoInline, DocumentoInline]
 
     list_display = (
         'nome_completo', 'filial', 'matricula', 'cargo',
-        'funcao', 'departamento', 'status',
+        'funcao', 'departamento', 'cliente', 'status',
     )
-    list_filter = ('status', 'departamento', 'cargo', 'funcao', 'filial')
+    list_filter = ('status', 'departamento', 'cargo', 'funcao', 'filial', 'cliente')
     search_fields = ('nome_completo', 'matricula', 'usuario__username', 'usuario__email')
-    list_select_related = ('usuario', 'cargo', 'departamento', 'filial')
-    autocomplete_fields = ['usuario', 'cargo', 'departamento']
+    list_select_related = ('usuario', 'cargo', 'departamento', 'filial', 'funcao', 'cliente')
+    autocomplete_fields = ['usuario', 'cargo', 'departamento',]
 
     fieldsets = (
         ('Vínculo com o Sistema', {
@@ -73,6 +145,10 @@ class FuncionarioAdmin(AdminFilialScopedMixin, ChangeFilialAdminMixin, admin.Mod
                 'filial', 'matricula', 'departamento', 'cargo',
                 'funcao', 'data_admissao', 'status', 'data_demissao',
             )
+        }),
+        ('Cliente / Local de Prestação', {
+            'fields': ('cliente', 'data_alteracao_contrato', 'observacao_contrato'),
+            'description': 'Ao trocar o cliente, o histórico é registrado automaticamente.',
         }),
         ('Informações Pessoais', {
             'fields': (
@@ -85,6 +161,13 @@ class FuncionarioAdmin(AdminFilialScopedMixin, ChangeFilialAdminMixin, admin.Mod
         }),
     )
     readonly_fields = ('idade', 'filial')
+
+    def save_model(self, request, obj, form, change):
+        """Repassa usuário, data e motivo para o registro de alocação no model."""
+        obj._usuario_alocacao = request.user
+        obj._data_alocacao = form.cleaned_data.get('data_alteracao_contrato')
+        obj._obs_alocacao = form.cleaned_data.get('observacao_contrato') or ''
+        super().save_model(request, obj, form, change)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == 'usuario':
@@ -103,6 +186,7 @@ class FuncionarioAdmin(AdminFilialScopedMixin, ChangeFilialAdminMixin, admin.Mod
             kwargs['queryset'] = qs.order_by('username')
 
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
 
 # ─────────────────────────────────────────────
 # Documento (admin dedicado)
@@ -204,16 +288,10 @@ class DocumentoAdmin(AdminFilialScopedMixin, admin.ModelAdmin):
         if not obj.data_validade:
             return '-'
         if obj.esta_vencido:
-            return format_html(
-                '<span style="color:#dc3545;font-weight:600;">⚠ Vencido</span>'
-            )
+            return format_html('<span style="color:#dc3545;font-weight:600;">⚠ Vencido</span>')
         if obj.vence_em_30_dias:
-            return format_html(
-                '<span style="color:#ffc107;font-weight:600;">⏳ Vence em breve</span>'
-            )
-        return format_html(
-            '<span style="color:#198754;font-weight:600;">✅ Válido</span>'
-        )
+            return format_html('<span style="color:#ffc107;font-weight:600;">⏳ Vence em breve</span>')
+        return format_html('<span style="color:#198754;font-weight:600;">✅ Válido</span>')
 
     @admin.display(description='Anexo', boolean=True)
     def tem_anexo(self, obj):

@@ -34,6 +34,12 @@
                     <i class="bi bi-file-earmark-text me-1"></i> Documentos
                 </a>
             </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="contratos-tab" data-bs-toggle="tab" data-bs-target="#contratos-pane" type="button" role="tab" aria-controls="contratos-pane" aria-selected="false">
+                    <i class="bi bi-building me-1"></i> Contratos
+                    <span class="badge rounded-pill bg-secondary ms-1">{{ funcionario.alocacoes.count }}</span>
+                </button>
+            </li>
         </ul>
     </div>
 </nav>

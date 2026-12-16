@@ -1,24 +1,24 @@
 {% extends "departamento_pessoal/_base_dp.html" %}
-{% load static %}
-{% load dp_extras %}
+{% load static dp_extras %}
 
 {% block title %}Dashboard - Departamento Pessoal{% endblock %}
 
 {% block dp_content %}
-<!-- Header do Módulo -->
 <div class="module-header d-flex justify-content-between align-items-center flex-wrap">
     <div>
         <h1><i class="bi bi-people-fill me-2"></i>Painel de RH</h1>
-        <p>Visão geral dos colaboradores e estatísticas</p>
+        <p class="mb-0">
+            Visão geral dos colaboradores
+            {% if filial_ativa %}— <strong>{{ filial_ativa.nome }}</strong>{% endif %}
+        </p>
     </div>
     <div class="d-flex gap-2 mt-3 mt-md-0">
-        {% if perms.departamento_pessoal.view_botoes or user.is_superuser %}
+        {% if perms.departamento_pessoal.view_botoes %}
         <a href="{% url 'departamento_pessoal:exportar_pdf' %}" class="btn btn-header">
             <i class="bi bi-file-earmark-pdf me-1"></i> Relatório PDF
         </a>
         {% endif %}
-
-        {% if perms.departamento_pessoal.add_funcionario or user.is_superuser %}
+        {% if perms.departamento_pessoal.add_funcionario %}
         <a href="{% url 'departamento_pessoal:funcionario_create' %}" class="btn btn-header-primary">
             <i class="bi bi-plus-circle me-1"></i> Novo Funcionário
         </a>
@@ -26,113 +26,113 @@
     </div>
 </div>
 
-<!-- KPI Cards -->
-<div class="row g-3 mb-4">
-    <div class="col-sm-6 col-xl-3">
-        <div class="kpi-card kpi-primary">
-            <div class="kpi-icon bg-primary-soft">
-                <i class="bi bi-people-fill"></i>
-            </div>
-            <div>
-                <div class="kpi-value">{{ total_funcionarios_ativos|default:"0" }}</div>
-                <div class="kpi-label">Funcionários Ativos</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-sm-6 col-xl-3">
-        <div class="kpi-card kpi-success">
-            <div class="kpi-icon bg-success-soft">
-                <i class="bi bi-building"></i>
-            </div>
-            <div>
-                <div class="kpi-value">{{ total_departamentos|default:"0" }}</div>
-                <div class="kpi-label">Departamentos</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-sm-6 col-xl-3">
-        <div class="kpi-card kpi-warning">
-            <div class="kpi-icon bg-warning-soft">
-                <i class="bi bi-briefcase-fill"></i>
-            </div>
-            <div>
-                <div class="kpi-value">{{ total_cargos|default:"0" }}</div>
-                <div class="kpi-label">Cargos</div>
-            </div>
-        </div>
-    </div>
+{% if sem_filial %}
+<div class="alert alert-warning">
+    <i class="bi bi-exclamation-triangle me-2"></i>Selecione uma filial no menu superior.
+</div>
+{% else %}
 
-    {% if request.user|pode_ver_salario %}
-    <div class="col-sm-6 col-xl-3">
+<!-- KPIs -->
+<div class="row g-3 mb-4">
+    {% with ver_salario=request.user|pode_ver_salario %}
+    <div class="col-sm-6 {% if ver_salario %}col-xl{% else %}col-xl-3{% endif %}">
+        <div class="kpi-card kpi-primary">
+            <div class="kpi-icon bg-primary-soft"><i class="bi bi-people-fill"></i></div>
+            <div><div class="kpi-value">{{ total_funcionarios_ativos }}</div><div class="kpi-label">Funcionários Ativos</div></div>
+        </div>
+    </div>
+    <div class="col-sm-6 {% if ver_salario %}col-xl{% else %}col-xl-3{% endif %}">
+        <div class="kpi-card kpi-success">
+            <div class="kpi-icon bg-success-soft"><i class="bi bi-person-plus-fill"></i></div>
+            <div><div class="kpi-value">{{ admissoes_30_dias }}</div><div class="kpi-label">Admissões (30 dias)</div></div>
+        </div>
+    </div>
+    <div class="col-sm-6 {% if ver_salario %}col-xl{% else %}col-xl-3{% endif %}">
+        <div class="kpi-card kpi-warning">
+            <div class="kpi-icon bg-warning-soft"><i class="bi bi-building"></i></div>
+            <div><div class="kpi-value">{{ total_departamentos }}</div><div class="kpi-label">Departamentos</div></div>
+        </div>
+    </div>
+    <div class="col-sm-6 {% if ver_salario %}col-xl{% else %}col-xl-3{% endif %}">
         <div class="kpi-card kpi-info">
-            <div class="kpi-icon bg-info-soft">
-                <i class="bi bi-currency-dollar"></i>
-            </div>
-            <div>
-                <div class="kpi-value">R$ {{ salario_medio|floatformat:0|default:"0" }}</div>
-                <div class="kpi-label">Salário Médio</div>
-            </div>
+            <div class="kpi-icon bg-info-soft"><i class="bi bi-briefcase-fill"></i></div>
+            <div><div class="kpi-value">{{ total_cargos }}</div><div class="kpi-label">Cargos</div></div>
+        </div>
+    </div>
+    {% if ver_salario %}
+    <div class="col-sm-6 col-xl">
+        <div class="kpi-card kpi-info">
+            <div class="kpi-icon bg-info-soft"><i class="bi bi-currency-dollar"></i></div>
+            <div><div class="kpi-value">R$ {{ salario_medio|floatformat:"2g" }}</div><div class="kpi-label">Salário Médio</div></div>
         </div>
     </div>
     {% endif %}
+    {% endwith %}
 </div>
 
-<!-- Gráficos e Tabela -->
 <div class="row g-4">
-    <!-- Gráfico: Funcionários por Departamento -->
     <div class="col-lg-6">
         <div class="content-card h-100">
-            <div class="content-card-header">
-                <h5><i class="bi bi-pie-chart me-2"></i>Por Departamento</h5>
-            </div>
+            <div class="content-card-header"><h5><i class="bi bi-pie-chart me-2"></i>Ativos por Departamento</h5></div>
             <div class="content-card-body">
-                <canvas id="departmentChart" height="250"></canvas>
+                {% if depto_data %}
+                <div class="chart-box"><canvas id="departmentChart"></canvas></div>
+                {% else %}
+                <p class="text-muted text-center py-5 mb-0">Sem dados para exibir</p>
+                {% endif %}
             </div>
         </div>
     </div>
 
-    <!-- Gráfico: Status -->
     <div class="col-lg-6">
         <div class="content-card h-100">
-            <div class="content-card-header">
-                <h5><i class="bi bi-bar-chart me-2"></i>Status dos Funcionários</h5>
-            </div>
+            <div class="content-card-header"><h5><i class="bi bi-bar-chart me-2"></i>Status dos Funcionários</h5></div>
             <div class="content-card-body">
-                <canvas id="statusChart" height="250"></canvas>
+                {% if status_data %}
+                <div class="chart-box"><canvas id="statusChart"></canvas></div>
+                {% else %}
+                <p class="text-muted text-center py-5 mb-0">Sem dados para exibir</p>
+                {% endif %}
             </div>
         </div>
     </div>
 
-    <!-- Últimos Funcionários -->
+    <div class="col-12">
+        <div class="content-card">
+            <div class="content-card-header"><h5><i class="bi bi-graph-up me-2"></i>Admissões — últimos 12 meses</h5></div>
+            <div class="content-card-body">
+                <div class="chart-box"><canvas id="admissoesChart"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Últimos cadastros -->
     <div class="col-12">
         <div class="content-card">
             <div class="content-card-header">
-                <h5><i class="bi bi-clock-history me-2"></i>Últimas Admissões</h5>
-                {% if perms.departamento_pessoal.view_funcionario or user.is_superuser %}
-                <a href="{% url 'departamento_pessoal:lista_funcionarios' %}" class="btn btn-sm btn-outline-primary" style="border-radius: 50px;">
-                    Ver Todos
-                </a>
-                {% endif %}
+                <h5><i class="bi bi-clock-history me-2"></i>Últimos Cadastros</h5>
+                <a href="{% url 'departamento_pessoal:lista_funcionarios' %}" class="btn btn-sm btn-outline-primary rounded-pill">Ver Todos</a>
             </div>
             <div class="table-responsive">
-                <table class="table table-modern">
+                <table class="table table-modern align-middle mb-0">
                     <thead>
                         <tr>
-                            <th>Funcionário</th>
-                            <th>Cargo</th>
-                            <th>Departamento</th>
-                            <th>Admissão</th>
-                            <th>Status</th>
-                            <th class="text-end">Ações</th>
+                            <th>Funcionário</th><th>Cargo</th><th>Departamento</th>
+                            <th>Admissão</th><th>Cadastrado em</th><th>Status</th><th class="text-end">Ações</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for func in ultimos_funcionarios %}
+                    {% for func in ultimos_funcionarios %}
                         <tr>
                             <td>
                                 <div class="d-flex align-items-center gap-2">
-                                    <img src="https://ui-avatars.com/api/?name={{ func.nome_completo|urlencode }}&background=3b82f6&color=fff&size=36&bold=true"
-                                        class="rounded-circle" width="36" height="36">
+                                    {% if func.foto_3x4 %}
+                                    <img src="{{ func.foto_3x4.url }}" class="rounded-circle object-fit-cover" width="36" height="36" alt="">
+                                    {% else %}
+                                    <span class="avatar-inicial" style="background-color: {{ func.nome_completo|cor_avatar }};">
+                                        {{ func.nome_completo|iniciais }}
+                                    </span>
+                                    {% endif %}
                                     <div>
                                         <div class="fw-semibold">{{ func.nome_completo }}</div>
                                         <small class="text-muted">{{ func.matricula }}</small>
@@ -142,105 +142,95 @@
                             <td>{{ func.cargo.nome|default:"-" }}</td>
                             <td>{{ func.departamento.nome|default:"-" }}</td>
                             <td>{{ func.data_admissao|date:"d/m/Y" }}</td>
+                            <td><small class="text-muted">{{ func.criado_em|date:"d/m/Y H:i" }}</small></td>
                             <td>
-                                {% if func.status == 'ATIVO' %}
-                                    <span class="badge-status bg-success-soft text-success">Ativo</span>
-                                {% elif func.status == 'INATIVO' %}
-                                    <span class="badge-status bg-danger-soft text-danger">Inativo</span>
-                                {% else %}
-                                    <span class="badge-status bg-warning-soft text-warning">{{ func.get_status_display }}</span>
-                                {% endif %}
+                                {% if func.status == 'ATIVO' %}<span class="badge-status bg-success-soft text-success">Ativo</span>
+                                {% elif func.status == 'INATIVO' %}<span class="badge-status bg-danger-soft text-danger">Inativo</span>
+                                {% else %}<span class="badge-status bg-warning-soft text-warning">{{ func.get_status_display }}</span>{% endif %}
                             </td>
                             <td class="text-end">
-                                {% if perms.departamento_pessoal.detalhe_funcionario or user.is_superuser %}
-                                <a href="{% url 'departamento_pessoal:detalhe_funcionario' func.pk %}"
-                                class="btn btn-sm btn-outline-secondary" title="Ver Detalhes do Funcionário">
+                                {% if perms.departamento_pessoal.view_detalhe_funcionario %}
+                                <a href="{% url 'departamento_pessoal:detalhe_funcionario' func.pk %}" class="btn btn-sm btn-outline-secondary" title="Ver detalhes">
                                     <i class="bi bi-eye"></i>
                                 </a>
                                 {% endif %}
                             </td>
                         </tr>
-                        {% empty %}
-                        <tr>
-                            <td colspan="6">
-                                <div class="empty-state py-4">
-                                    <i class="bi bi-inbox display-4 text-muted"></i>
-                                    <p class="text-muted mt-2 mb-0">Nenhuma admissão recente</p>
-                                </div>
-                            </td>
-                        </tr>
-                        {% endfor %}
+                    {% empty %}
+                        <tr><td colspan="7" class="text-center text-muted py-4">
+                            <i class="bi bi-inbox display-6 d-block"></i>Nenhum funcionário cadastrado
+                        </td></tr>
+                    {% endfor %}
                     </tbody>
                 </table>
             </div>
         </div>
     </div>
 </div>
+{% endif %}
+
+<style>
+.chart-box { position: relative; height: 280px; }
+.avatar-inicial {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: #3b82f6; color: #fff; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+</style>
 {% endblock %}
 
 {% block extra_js %}
 {{ block.super }}
-{{ depto_labels|json_script:"department-labels" }}
-{{ depto_data|json_script:"department-data" }}
+{% if not sem_filial %}
+{{ depto_labels|json_script:"depto-labels" }}
+{{ depto_data|json_script:"depto-data" }}
 {{ status_labels|json_script:"status-labels" }}
 {{ status_data|json_script:"status-data" }}
+{{ status_cores|json_script:"status-cores" }}
+{{ admissoes_labels|json_script:"adm-labels" }}
+{{ admissoes_data|json_script:"adm-data" }}
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
-document.addEventListener('DOMContentLoaded', function() {
-    const deptLabels = JSON.parse(document.getElementById('department-labels').textContent);
-    const deptData = JSON.parse(document.getElementById('department-data').textContent);
+document.addEventListener('DOMContentLoaded', () => {
+    const j = id => JSON.parse(document.getElementById(id).textContent);
+    const el = id => document.getElementById(id);
+    const semGrade = { grid: { display: false } };
 
-    if (deptData.length > 0) {
-        new Chart(document.getElementById('departmentChart'), {
+    if (el('departmentChart')) {
+        new Chart(el('departmentChart'), {
             type: 'doughnut',
-            data: {
-                labels: deptLabels,
-                datasets: [{
-                    data: deptData,
-                    backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4'],
-                    borderWidth: 0,
-                    hoverOffset: 10
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                cutout: '65%',
-                plugins: {
-                    legend: { position: 'right' }
-                }
-            }
+            data: { labels: j('depto-labels'), datasets: [{
+                data: j('depto-data'), borderWidth: 0, hoverOffset: 10,
+                backgroundColor: ['#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#84cc16'],
+            }]},
+            options: { maintainAspectRatio: false, cutout: '65%', plugins: { legend: { position: 'right' } } }
         });
     }
 
-    const statusLabels = JSON.parse(document.getElementById('status-labels').textContent);
-    const statusData = JSON.parse(document.getElementById('status-data').textContent);
-
-    if (statusData.length > 0) {
-        new Chart(document.getElementById('statusChart'), {
+    if (el('statusChart')) {
+        new Chart(el('statusChart'), {
             type: 'bar',
-            data: {
-                labels: statusLabels,
-                datasets: [{
-                    data: statusData,
-                    backgroundColor: ['#10b981', '#f59e0b', '#ef4444', '#64748b'],
-                    borderRadius: 8,
-                    borderSkipped: false
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                    y: { beginAtZero: true, grid: { display: false } },
-                    x: { grid: { display: false } }
-                }
-            }
+            data: { labels: j('status-labels'), datasets: [{
+                data: j('status-data'), backgroundColor: j('status-cores'), borderRadius: 8,
+            }]},
+            options: { maintainAspectRatio: false, plugins: { legend: { display: false } },
+                scales: { y: { beginAtZero: true, ticks: { precision: 0 }, ...semGrade }, x: semGrade } }
         });
     }
+
+    new Chart(el('admissoesChart'), {
+        type: 'line',
+        data: { labels: j('adm-labels'), datasets: [{
+            data: j('adm-data'), borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,.15)',
+            fill: true, tension: .35, pointRadius: 4,
+        }]},
+        options: { maintainAspectRatio: false, plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } }, x: semGrade } }
+    });
 });
 </script>
+{% endif %}
 {% endblock %}
+
 

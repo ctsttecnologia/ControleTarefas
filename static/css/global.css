@@ -186,6 +186,7 @@ body.has-submenu {
     border-color: #ffffff;
 }
 
+/* 🆕 Avatar do usuário no header */
 .header-avatar {
     width: 35px;
     height: 35px;
@@ -207,6 +208,36 @@ body.has-submenu {
 #global-header .navbar-toggler-icon {
     filter: brightness(0) invert(1);
 }
+
+.avatar-wrap {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.avatar-inicial {
+    width: 36px;            /* padrão; o _avatar.html sobrescreve via style */
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    color: #ffffff;
+    font-size: .85rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    user-select: none;
+}
+
+/* Sem isso, display:inline-flex anula o atributo hidden */
+.avatar-inicial[hidden],
+.avatar-wrap img[hidden] {
+    display: none !important;
+}
+
+.module-header .avatar-inicial {
+    border: 3px solid rgba(255, 255, 255, .35);
+}
+
 
 /* ═══════════════════════════════════════════════════════════════════
    6. FOOTER GLOBAL — TOTALMENTE TRANSPARENTE
