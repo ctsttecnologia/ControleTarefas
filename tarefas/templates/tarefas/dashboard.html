@@ -195,7 +195,7 @@
                         {% if tarefa.responsavel %}
                             {% with nome=tarefa.responsavel.get_full_name|default:tarefa.responsavel.username funcionario=tarefa.responsavel.funcionario %}
                                 {% if funcionario and funcionario.foto_3x4 %}
-                                    <img src="{{ funcionario.foto_3x4.url }}" alt="{{ nome }}" loading="lazy"
+                                    <img src="{% url 'departamento_pessoal:funcionario_foto' func.pk %}" alt="{{ nome }}" loading="lazy"
                                          class="dash-avatar dash-avatar-img" title="{{ nome }}">
                                 {% else %}
                                     <span class="dash-avatar dash-avatar-fallback" title="{{ nome }}">{{ nome|slice:":1"|upper }}</span>

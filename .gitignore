@@ -15,6 +15,9 @@ backup_*.json
 *.freeze.backup.txt
 *.utf16.bak
 
+private_media/
+private_tmp/
+
 # Build Android / Gradle
 android/.gradle/
 android/build/
@@ -63,3 +66,7 @@ badges.txt
 chart.umd.js.map
 logs
 private_media
+
+# editor
+.vscode/
+vendor/

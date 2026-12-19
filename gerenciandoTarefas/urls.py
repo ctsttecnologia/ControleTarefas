@@ -92,8 +92,7 @@ admin.site.index_title = "Painel de Controle"
 if settings.DEBUG:
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
-    # ✅ Serve arquivos privados em desenvolvimento
-    urlpatterns += static(settings.SENDFILE_URL, document_root=settings.PRIVATE_MEDIA_ROOT)
+
 
 #if settings.STORAGE_PROVIDER != 'GCS':
 #    urlpatterns += [

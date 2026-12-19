@@ -60,6 +60,8 @@ CRYPTOGRAPHY_KEY = config('CRYPTOGRAPHY_KEY')  # sem default — obrigatório
 # Usada pela lib "django-encrypted-model-fields" (EncryptedCharField)
 FIELD_ENCRYPTION_KEY = config('FIELD_ENCRYPTION_KEY')
 
+DOC_HASH_KEY = config('DOC_HASH_KEY')  # HMAC do numero_hash — sem default
+
 # [REMOVIDO em 04/09/2026] FERNET_KEYS não é mais utilizada.
 # Era usada pelo módulo core/encryption.py (código morto, arquivado
 # em _deprecated_backup/). Não recriar sem necessidade real.
@@ -379,20 +381,35 @@ else:
 STATICFILES_STORAGE = STORAGES["staticfiles"]["BACKEND"]
 DEFAULT_FILE_STORAGE = STORAGES["default"]["BACKEND"]
 
-
 # =============================================================================
-# ARQUIVOS PRIVADOS (sendfile2 - mantém local em qualquer ambiente)
+# ARQUIVOS PRIVADOS (servidos só pelas views protegidas)
 # =============================================================================
-PRIVATE_MEDIA_ROOT = os.path.join(BASE_DIR, 'private_media')
-SENDFILE_BACKEND = 'sendfile2.backends.simple'
-SENDFILE_ROOT = PRIVATE_MEDIA_ROOT
-SENDFILE_URL = '/private'
+# Fica fora de STATIC_ROOT/MEDIA_ROOT, então nenhuma URL pública leva até aqui.
+PRIVATE_MEDIA_ROOT = Path(config('PRIVATE_MEDIA_ROOT', default=str(BASE_DIR / 'private_media')))
+PRIVATE_TMP_DIR = Path(config('PRIVATE_TMP_DIR', default=str(BASE_DIR / 'private_tmp')))
+PRIVATE_MEDIA_URL = '/private_media/'  # nenhuma rota pública serve isso
 
-PRIVATE_TMP_DIR = BASE_DIR / "private_tmp"   # fora de MEDIA_ROOT/STATIC_ROOT
+if TESTING:
+    import tempfile
+    _tmp = Path(tempfile.mkdtemp(prefix='ct_test_'))
+    PRIVATE_MEDIA_ROOT = _tmp / 'private_media'
+    PRIVATE_TMP_DIR = _tmp / 'private_tmp'
 
-DATA_UPLOAD_MAX_MEMORY_SIZE = 30 * 1024 * 1024
-FILE_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024
-DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+for _d in (PRIVATE_MEDIA_ROOT, PRIVATE_TMP_DIR):
+    os.makedirs(_d, exist_ok=True)
+    if not IS_WINDOWS:
+        try:
+            os.chmod(_d, 0o750)  # o próprio dono pode, sem sudo
+        except PermissionError:
+            logger.warning("Sem permissão para chmod em %s", _d)
+
+# X-Accel só funciona se o Nginx tiver um location `internal` configurado.
+# Sem acesso ao Nginx, deixe PROTECTED_MEDIA_ACCEL_PREFIX vazio no .env:
+# a view usa FileResponse, que é seguro, só um pouco menos eficiente.
+PROTECTED_MEDIA_ACCEL_PREFIX = None if IS_DEVELOPMENT else (
+    config('PROTECTED_MEDIA_ACCEL_PREFIX', default='') or None
+)
+
 
 # =============================================================================
 # E-MAIL
@@ -646,7 +663,7 @@ _QUIET_LOGGERS = [
     'twisted',
 ]
 
-if 'test' in sys.argv:
+if TESTING in sys.argv:
     STORAGES = {
         "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
         "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
