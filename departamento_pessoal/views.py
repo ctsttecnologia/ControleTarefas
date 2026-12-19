@@ -2,74 +2,87 @@
 """
 Views do módulo Departamento Pessoal.
 
-Convenções:
-- APP_LABEL: constante única do app (usada em decorators e mixins)
-- DPBaseMixin: base para todas as CBVs do módulo
-- @app_permission_required(APP_LABEL): para FBVs
+Camadas de acesso (todas as CBVs via DPBaseMixin):
+    1. FuncionarioRequiredMixin → login + vínculo
+    2. AppPermissionMixin       → permissão do app / da view
+    3. DPVisibilityMixin        → perfil (próprio x filial)
+    4. ViewFilialScopedMixin    → filial ativa (core.mixins.escopo_filial)
 """
 
 import io
 import logging
 from datetime import date, timedelta
-from io import BytesIO
-
+import mimetypes
+import os
+from django.conf import settings
+from django.http import FileResponse
+from django.utils.text import slugify
+from django.views.generic.detail import SingleObjectMixin
+from .models import hash_documento 
 import pandas as pd
+from django.contrib.auth.decorators import login_required
+from django.contrib import messages
+from django.contrib.messages.views import SuccessMessageMixin
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import Avg, Count, Prefetch, Q
+from django.db.models.functions import ExtractMonth, ExtractYear
+from django.http import Http404, HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
+from django.urls import reverse, reverse_lazy
+from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views import View
+from django.views.decorators.cache import cache_control, never_cache
+from django.views.generic import (
+    CreateView, DeleteView, DetailView, FormView, ListView, TemplateView, UpdateView,
+)
+from django_ratelimit.decorators import ratelimit
 from docx import Document as PyDocxDocument
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from openpyxl.styles import Alignment, Font, NamedStyle, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 from weasyprint import HTML
-from core.utils import usuario_ve_todas_filiais
-from django.contrib import messages
-from django.contrib.messages.views import SuccessMessageMixin
-from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
-from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count, Max, Min, Q
-from django.db.models.functions import ExtractMonth, ExtractYear
-from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
-from django.template.loader import render_to_string
-from django.urls import reverse, reverse_lazy
-from django.utils import timezone
-from django.views import View
-from django.views.generic import (
-    CreateView, DeleteView, DetailView, FormView, ListView, TemplateView, UpdateView,
-)
-from core.utils import (
-    get_filial_ativa as resolver_filial_ativa,
-    usuario_ve_todas_filiais,
-)
+
 from core.decorators import app_permission_required
 from core.mixins import (
     AppPermissionMixin, FilialCreateMixin, FuncionarioRequiredMixin,
-    ViewFilialScopedMixin,
+    ViewFilialScopedMixin, escopo_filial,
 )
+from core.utils import get_filial_ativa as resolver_filial_ativa, usuario_ve_todas_filiais
 from seguranca_trabalho.models import Funcao
 
 from .forms import (
     AdmissaoForm, CargoForm, DepartamentoForm, DocumentoForm, FuncionarioForm,
     ImportacaoMassaFuncionarioForm, TransferenciaContratoForm, UploadFuncionariosForm,
 )
-from .models import Cargo, Cliente, Departamento, Documento, Filial, Funcionario, AlocacaoContrato, TransferenciaContrato
-from .services.importacao_massa import gerar_planilha_modelo, processar_planilha
-from django_ratelimit.decorators import ratelimit
-from django.http import Http404
-from django.db.models import Prefetch
+from .models import (
+    AlocacaoContrato, Cargo, Cliente, Departamento, Documento, Funcionario,
+)
 from .services.contratos import trocar_contrato
+from .services.importacao_massa import gerar_planilha_modelo, processar_planilha
+
+from django.http import Http404
+from django.views.decorators.http import require_GET
 
 
 
+audit = logging.getLogger("lgpd.auditoria")
 logger = logging.getLogger(__name__)
-_SEM_CACHE = object()
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# CONSTANTES DO MÓDULO
+# CONSTANTES
 # ═══════════════════════════════════════════════════════════════════════════════
+_SEM_CACHE = object()
 
 APP_LABEL = 'departamento_pessoal'
 MODULO_NOME = 'Departamento Pessoal'
-
 LIMITE_REGISTROS = 500
+
+PERM_VIEW_ALL = f'{APP_LABEL}.view_all_departamento_pessoal'
+PERM_VIEW_ALL_FUNC = f'{APP_LABEL}.view_all_funcionario'
+PERM_VIEW_SALARIO = f'{APP_LABEL}.view_salario'
 
 COLUNAS_ESPERADAS = [
     'matricula', 'nome_completo', 'data_admissao', 'data_nascimento',
@@ -77,630 +90,449 @@ COLUNAS_ESPERADAS = [
     'nome_cargo', 'cbo', 'nome_funcao', 'nome_departamento', 'nome_filial', 'nome_cliente',
 ]
 
+_FORMULA_PREFIXOS = ('=', '+', '-', '@', '\t', '\r')
+XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+# Tipos que podem abrir no navegador. SVG/HTML nunca: sempre download.
+_INLINE_SEGURO = {'application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'}
+
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# EXCEÇÕES CUSTOMIZADAS
+# HELPERS
 # ═══════════════════════════════════════════════════════════════════════════════
+
+def _celula_segura(valor):
+    """Neutraliza injeção de fórmula (CSV/Excel injection)."""
+    if isinstance(valor, str) and valor.startswith(_FORMULA_PREFIXOS):
+        return "'" + valor
+    return valor
+
+
+def _tem_campo(model, nome):
+    return any(f.name == nome for f in model._meta.get_fields())
+
+
+def _clientes_escopo(request):
+    """Clientes da filial ativa (se o model for filial-scoped)."""
+    qs = Cliente.objects.all()
+    if _tem_campo(Cliente, 'filial'):
+        qs = escopo_filial(qs, request)
+    return qs
+
+
+def _pode_ver_salario(user):
+    return user.is_superuser or user.has_perm(PERM_VIEW_SALARIO)
+
+
+def _arquivo_response(conteudo, content_type, filename):
+    response = HttpResponse(conteudo, content_type=content_type)
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response['Cache-Control'] = 'no-store, private'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
 
 class ImportacaoError(Exception):
-    """Exceção para erros durante a importação da planilha."""
-
     def __init__(self, message, column_name=None):
         self.message = message
         self.column_name = column_name
-        super().__init__(self.message)
+        super().__init__(message)
 
     def __str__(self):
-        if self.column_name:
-            return f"Coluna '{self.column_name}': {self.message}"
-        return self.message
+        return f"Coluna '{self.column_name}': {self.message}" if self.column_name else self.message
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# MIXINS — FILIAL E VISIBILIDADE
+# MIXINS
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class FilialAtivaMixin:
-    """
-    Resolve a filial ativa usando core.utils.get_filial_ativa() (fonte única:
-    sessão validada contra usuarios_permitidos → user.filial_ativa).
-
-    Fallback do módulo DP: filial do vínculo de Funcionario.
-
-    No DPBaseMixin este mixin vem ANTES do ViewFilialScopedMixin no MRO, então
-    este get_filial_ativa() é o que o ViewFilialScopedMixin.get_queryset() usa.
-    """
+    """Filial ativa com cache por request (fallback: filial do vínculo)."""
 
     def get_filial_ativa(self, request=None):
         cache = getattr(self, '_filial_ativa_cache', _SEM_CACHE)
         if cache is not _SEM_CACHE:
             return cache
-
         request = request or self.request
         user = request.user
         filial = None
-
         if user.is_authenticated:
             filial = resolver_filial_ativa(user, request)
-
             if filial is None:
                 funcionario = getattr(user, 'funcionario', None)
-                if funcionario is not None:
-                    filial = funcionario.filial
-
+                filial = getattr(funcionario, 'filial', None)
         self._filial_ativa_cache = filial
         return filial
 
-    def get_filial_ativa_id(self):
-        filial = self.get_filial_ativa()
-        return filial.id if filial else None
-
     def filter_queryset_by_filial(self, queryset, filial_field='filial'):
-        """Mesma regra do ViewFilialScopedMixin, para models com outro campo FK."""
-        if usuario_ve_todas_filiais(self.request.user):
-            return queryset
-        filial = self.get_filial_ativa()
-        if filial is None:
-            return queryset.none()
-        return queryset.filter(**{filial_field: filial})
-
+        return escopo_filial(queryset, self.request, filial_field)
 
 
 class DPVisibilityMixin(FilialAtivaMixin):
-    """
-    Controla visibilidade de registros de DP por perfil de usuário.
+    """Superuser/view_all → tudo da filial; comum → só o próprio; sem vínculo → nada."""
 
-    Camadas:
-        1. ViewFilialScopedMixin (core)  → escopo de filial
-        2. DPVisibilityMixin (este)      → escopo por perfil
-        3. Filtros GET nas views         → busca/filtro do usuário
-
-    Regras:
-        - Superuser                                   → tudo
-        - Alguma permissão de `view_all_permissions`  → tudo da filial
-        - Usuário comum com Funcionario vinculado     → só dados próprios
-        - Usuário sem Funcionario                     → nada
-
-    Cada view pode ampliar `view_all_permissions` (ex.: view_all_funcionario).
-    pode_ver_tudo() e apply_visibility() usam SEMPRE a mesma lista.
-    """
-
-    view_all_permissions = (f'{APP_LABEL}.view_all_departamento_pessoal',)
+    view_all_permissions = (PERM_VIEW_ALL,)
 
     def pode_ver_tudo(self):
         user = self.request.user
         if not user.is_authenticated:
             return False
-        return user.is_superuser or any(
-            user.has_perm(perm) for perm in self.view_all_permissions
-        )
+        return user.is_superuser or any(user.has_perm(p) for p in self.view_all_permissions)
 
     def apply_visibility(self, queryset, funcionario_field=None):
         if self.pode_ver_tudo():
             return queryset
-
         funcionario = getattr(self.request.user, 'funcionario', None)
         if not funcionario:
             return queryset.none()
-
         if funcionario_field:
             return queryset.filter(**{funcionario_field: funcionario})
-
-        if queryset.model == Funcionario:
+        if queryset.model is Funcionario:
             return queryset.filter(pk=funcionario.pk)
+        return queryset  # auxiliares (Cargo, Departamento): filial já aplicada
 
-        # Models auxiliares (Departamento, Cargo) → vê todos da filial
-        return queryset
+    def funcionarios_escopo(self):
+        """Funcionários acessíveis: filial ativa + perfil. Fonte única."""
+        qs = escopo_filial(Funcionario.objects.all(), self.request)
+        return self.apply_visibility(qs)
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# MIXIN BASE — TODAS AS CBVs DO MÓDULO
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class DPBaseMixin(
-    FuncionarioRequiredMixin,   # 1. autenticação + vínculo com Funcionario
-    AppPermissionMixin,         # 2. permissão do app + permission_required
-    DPVisibilityMixin,          # 3. visibilidade + filial ativa
-    ViewFilialScopedMixin,      # 4. filtra o queryset pela filial
+    FuncionarioRequiredMixin,
+    AppPermissionMixin,
+    DPVisibilityMixin,
+    ViewFilialScopedMixin,
 ):
-    """
-    Mixin base para CBVs do Departamento Pessoal.
-
-    MRO (ordem de execução):
-        1. FuncionarioRequiredMixin → autenticação + vínculo Funcionario
-        2. AppPermissionMixin       → permissão do app
-        3. DPVisibilityMixin        → apply_visibility() + FilialAtivaMixin
-        4. ViewFilialScopedMixin    → filtra queryset por filial
-    """
     app_label_required = APP_LABEL
     modulo_nome = MODULO_NOME
+    raise_exception = False
+
+
+class RequerVisaoFilialMixin:
+    """Exige poder ver a filial inteira (exportação, painel, histórico)."""
+
+    def has_permission(self):
+        return super().has_permission() and self.pode_ver_tudo()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# UPLOAD / IMPORTAÇÃO LEGADA DE FUNCIONÁRIOS
+# UPLOAD LEGADO
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class UploadFuncionariosView(DPBaseMixin, View):
-    """Upload e processamento de planilha de funcionários (.xlsx ou .csv)."""
-
     permission_required = f'{APP_LABEL}.add_funcionario'
+    view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
     form_class = UploadFuncionariosForm
     template_name = 'departamento_pessoal/upload_funcionarios.html'
 
-    def get(self, request, *args, **kwargs):
-        return render(request, self.template_name, {
-            'form': self.form_class(),
-            'filial_ativa': self.get_filial_ativa(),
+    def has_permission(self):
+        return super().has_permission() and self.pode_ver_tudo()
+
+    def _render(self, form):
+        return render(self.request, self.template_name, {
+            'form': form, 'filial_ativa': self.get_filial_ativa(),
         })
 
-    @ratelimit(key='user', rate='5/h', method='POST', block=True)
+    def get(self, request, *args, **kwargs):
+        return self._render(self.form_class())
+
+    @method_decorator(ratelimit(key='user', rate='5/h', method='POST', block=True))
     def post(self, request, *args, **kwargs):
         form = self.form_class(request.POST, request.FILES)
         if not form.is_valid():
-            return render(request, self.template_name, {'form': form})
+            return self._render(form)
 
-        arquivo = request.FILES['arquivo']
-        modo_duplicidade = request.POST.get('duplicidade', 'atualizar')
+        filial = resolver_filial_ativa(request.user, request)
+        if filial is None:
+            messages.error(request, 'Selecione uma filial ativa antes de importar.')
+            return self._render(form)
 
         try:
-            df = self._ler_e_validar_planilha(arquivo)
+            df = self._ler_e_validar_planilha(request.FILES['arquivo'])
         except ValueError as e:
             messages.error(request, str(e))
-            return render(request, self.template_name, {'form': form})
+            return self._render(form)
 
-        sucessos, linhas_erro = self._processar_dataframe(df, modo_duplicidade)
+        modo = request.POST.get('duplicidade', 'atualizar')
+        sucessos, erros = self._processar_dataframe(df, filial, modo)
 
-        if linhas_erro:
-            request.session['upload_erros'] = linhas_erro
-            messages.error(
-                request,
-                f"A importação falhou. {len(linhas_erro)} erro(s) encontrado(s). "
-                "Nenhum funcionário foi salvo. Baixe o relatório de erros."
-            )
+        if erros:
+            # Sessão guarda só linha/matrícula/erro — nunca a linha completa (PII)
+            request.session['upload_erros'] = erros
+            messages.error(request, f'A importação falhou: {len(erros)} erro(s). '
+                                    'Nenhum funcionário foi salvo. Baixe o relatório.')
         else:
-            messages.success(
-                request,
-                f"Importação concluída! {sucessos} funcionário(s) criado(s)/atualizado(s)."
-            )
-
-        return redirect(reverse('departamento_pessoal:upload_funcionarios'))
+            messages.success(request, f'Importação concluída! {sucessos} funcionário(s).')
+        return redirect('departamento_pessoal:upload_funcionarios')
 
     def _ler_e_validar_planilha(self, arquivo):
         nome = arquivo.name.lower()
-
         try:
             if nome.endswith('.csv'):
                 conteudo = arquivo.read()
-                arquivo.seek(0)
-
                 for encoding in ('utf-8', 'latin-1', 'cp1252'):
                     try:
-                        df = pd.read_csv(
-                            io.BytesIO(conteudo),
-                            dtype=str,
-                            encoding=encoding,
-                            sep=None,
-                            engine='python',
-                        ).fillna('')
+                        df = pd.read_csv(io.BytesIO(conteudo), dtype=str, encoding=encoding,
+                                         sep=None, engine='python').fillna('')
                         break
                     except (UnicodeDecodeError, pd.errors.ParserError):
                         continue
                 else:
-                    raise ValueError(
-                        'Não foi possível ler o arquivo CSV. '
-                        'Verifique a codificação (recomendado: UTF-8).'
-                    )
-
+                    raise ValueError('Não foi possível ler o CSV (use UTF-8).')
             elif nome.endswith('.xlsx'):
                 df = pd.read_excel(arquivo, dtype=str).fillna('')
-
             else:
                 raise ValueError('Formato não suportado. Use .xlsx ou .csv')
-
         except ValueError:
             raise
-        except Exception as e:
-            logger.exception("Erro ao ler planilha de upload")
-            raise ValueError(f'Erro ao ler o arquivo: {e}')
+        except Exception:
+            logger.exception('Erro ao ler planilha de upload')
+            raise ValueError('Erro ao ler o arquivo. Verifique o formato.')
 
         df.columns = df.columns.str.strip().str.lower().str.replace(' ', '_')
-
         faltantes = set(COLUNAS_ESPERADAS) - set(df.columns)
         if faltantes:
-            raise ValueError(
-                f"Colunas obrigatórias ausentes: {', '.join(sorted(faltantes))}"
-            )
+            raise ValueError(f"Colunas obrigatórias ausentes: {', '.join(sorted(faltantes))}")
 
         df = df.loc[~(df == '').all(axis=1)]
-
-        if len(df) == 0:
+        if df.empty:
             raise ValueError('A planilha está vazia.')
-
         if len(df) > LIMITE_REGISTROS:
-            raise ValueError(
-                f'Planilha com {len(df)} registros excede o limite de {LIMITE_REGISTROS}.'
-            )
-
+            raise ValueError(f'Limite de {LIMITE_REGISTROS} registros excedido.')
         return df
 
-    def _processar_dataframe(self, df, modo_duplicidade='atualizar'):
-        linhas_erro = []
-        sucessos = 0
-
+    def _processar_dataframe(self, df, filial, modo):
+        erros, sucessos = [], 0
         try:
             with transaction.atomic():
                 for index, row in df.iterrows():
-                    linha_num = index + 2
+                    linha = index + 2
+                    matricula = str(row.get('matricula', '')).strip()
                     try:
-                        self._processar_linha(row, modo_duplicidade)
+                        self._processar_linha(row, filial, modo)
                         sucessos += 1
                     except ImportacaoError as e:
-                        linha_erro = row.to_dict()
-                        linha_erro['Erro'] = f"Linha {linha_num}, {e}"
-                        linhas_erro.append(linha_erro)
+                        erros.append({'Linha': linha, 'Matrícula': matricula, 'Erro': str(e)})
                     except Exception as e:
-                        logger.exception(
-                            "Erro inesperado na linha %s do upload (funcionario: %s)",
-                            linha_num,
-                            row.get('matricula', '???'),  # só a matrícula, nunca a linha inteira
-                        )
-                        linha_erro = row.to_dict()
-                        linha_erro['Erro'] = f"Linha {linha_num}: Erro inesperado — {type(e).__name__}"
-                        linhas_erro.append(linha_erro)
-
-                if linhas_erro:
-                    raise IntegrityError("Erros encontrados durante a importação.")
-
+                        logger.exception('Erro inesperado no upload (linha %s)', linha)
+                        erros.append({'Linha': linha, 'Matrícula': matricula,
+                                      'Erro': f'Erro inesperado ({type(e).__name__})'})
+                if erros:
+                    raise IntegrityError('rollback')
         except IntegrityError:
-            return 0, linhas_erro
+            return 0, erros
+        return sucessos, erros
 
-        return sucessos, linhas_erro
+    def _processar_linha(self, row, filial, modo):
+        get = lambda c: str(row.get(c, '')).strip()
 
-    def _processar_linha(self, row, modo_duplicidade='atualizar'):
-        # --- Validação de campos obrigatórios ---
-        matricula = row.get('matricula', '').strip()
+        matricula = get('matricula')
         if not matricula:
-            raise ImportacaoError("Este campo é obrigatório.", column_name='matricula')
-
-        nome_completo = row.get('nome_completo', '').strip()
+            raise ImportacaoError('Este campo é obrigatório.', 'matricula')
+        nome_completo = get('nome_completo')
         if not nome_completo:
-            raise ImportacaoError("Este campo é obrigatório.", column_name='nome_completo')
+            raise ImportacaoError('Este campo é obrigatório.', 'nome_completo')
 
-        if modo_duplicidade == 'pular' and Funcionario.objects.filter(matricula=matricula).exists():
-            raise ImportacaoError(
-                f"Matrícula '{matricula}' já existe. Linha pulada conforme configuração.",
-                column_name='matricula',
-            )
+        # Filial: sempre a ativa; planilha só pode confirmá-la
+        nome_filial = get('nome_filial')
+        if nome_filial and nome_filial.lower() != filial.nome.lower():
+            raise ImportacaoError('Filial diferente da filial ativa.', 'nome_filial')
 
-        # --- Datas ---
-        data_admissao = self._parse_data(row, 'data_admissao', obrigatorio=True)
-        data_nascimento = self._parse_data(row, 'data_nascimento', obrigatorio=False)
+        # Matrícula de outra filial: bloqueia sem revelar dados
+        if Funcionario._base_manager.filter(matricula=matricula).exclude(filial=filial).exists():
+            raise ImportacaoError('Matrícula inválida para esta filial.', 'matricula')
 
-        # --- Filial (obrigatória) ---
-        nome_filial = row.get('nome_filial', '').strip()
-        if not nome_filial:
-            raise ImportacaoError("Este campo é obrigatório.", column_name='nome_filial')
-        try:
-            filial = Filial.objects.get(nome__iexact=nome_filial)
-        except Filial.DoesNotExist:
-            raise ImportacaoError(
-                f"Filial '{nome_filial}' não encontrada. Cadastre-a primeiro.",
-                column_name='nome_filial',
-            )
+        if modo == 'pular' and Funcionario.objects.filter(matricula=matricula, filial=filial).exists():
+            raise ImportacaoError('Matrícula já existe. Linha pulada.', 'matricula')
 
-        # --- Cargo ---
-        nome_cargo = row.get('nome_cargo', '').strip()
+        data_admissao = self._parse_data(get('data_admissao'), 'data_admissao', True)
+        data_nascimento = self._parse_data(get('data_nascimento'), 'data_nascimento', False)
+
+        nome_cargo = get('nome_cargo')
         if not nome_cargo:
-            raise ImportacaoError("Este campo é obrigatório.", column_name='nome_cargo')
-        cbo = row.get('cbo', '').strip()
+            raise ImportacaoError('Este campo é obrigatório.', 'nome_cargo')
         cargo, _ = Cargo.objects.get_or_create(
-            nome__iexact=nome_cargo,
-            filial=filial,
-            defaults={'nome': nome_cargo.title(), 'filial': filial, 'cbo': cbo},
+            nome__iexact=nome_cargo, filial=filial,
+            defaults={'nome': nome_cargo.title(), 'filial': filial, 'cbo': get('cbo')},
         )
 
-        # --- Função (opcional) ---
         funcao = None
-        nome_funcao = row.get('nome_funcao', '').strip()
-        if nome_funcao:
+        if (nome_funcao := get('nome_funcao')):
             funcao, _ = Funcao.objects.get_or_create(
-                nome__iexact=nome_funcao,
-                filial=filial,
+                nome__iexact=nome_funcao, filial=filial,
                 defaults={'nome': nome_funcao.title(), 'filial': filial},
             )
 
-        # --- Departamento ---
-        nome_dpto = row.get('nome_departamento', '').strip()
+        nome_dpto = get('nome_departamento')
         if not nome_dpto:
-            raise ImportacaoError("Este campo é obrigatório.", column_name='nome_departamento')
+            raise ImportacaoError('Este campo é obrigatório.', 'nome_departamento')
         departamento, _ = Departamento.objects.get_or_create(
-            nome__iexact=nome_dpto,
-            filial=filial,
+            nome__iexact=nome_dpto, filial=filial,
             defaults={'nome': nome_dpto.title(), 'filial': filial},
         )
 
-        # --- Cliente (opcional) ---
         cliente = None
-        nome_cliente = row.get('nome_cliente', '').strip()
-        if nome_cliente:
-            try:
-                cliente = Cliente.objects.get(nome__iexact=nome_cliente)
-            except Cliente.DoesNotExist:
-                raise ImportacaoError(
-                    f"Cliente '{nome_cliente}' não encontrado. Cadastre-o primeiro.",
-                    column_name='nome_cliente',
-                )
+        if (nome_cliente := get('nome_cliente')):
+            qs = Cliente.objects.filter(nome__iexact=nome_cliente)
+            if _tem_campo(Cliente, 'filial'):
+                qs = qs.filter(filial=filial)
+            cliente = qs.first()
+            if cliente is None:
+                raise ImportacaoError('Cliente não encontrado nesta filial.', 'nome_cliente')
 
-        # --- Status ---
-        status = row.get('status', '').upper().strip()
-        if not status:
-            raise ImportacaoError("Este campo é obrigatório.", column_name='status')
+        status = get('status').upper()
         if status not in dict(Funcionario.STATUS_CHOICES):
-            opcoes = ', '.join(dict(Funcionario.STATUS_CHOICES).keys())
             raise ImportacaoError(
-                f"Valor '{row.get('status')}' inválido. Opções: {opcoes}",
-                column_name='status',
-            )
+                f"Inválido. Opções: {', '.join(dict(Funcionario.STATUS_CHOICES))}", 'status')
 
-        # --- Sexo (opcional) ---
-        sexo = row.get('sexo', '').upper().strip() or None
+        sexo = get('sexo').upper() or None
         if sexo and sexo not in dict(Funcionario.SEXO_CHOICES):
-            opcoes = ', '.join(dict(Funcionario.SEXO_CHOICES).keys())
             raise ImportacaoError(
-                f"Valor '{row.get('sexo')}' inválido. Opções: {opcoes}",
-                column_name='sexo',
-            )
+                f"Inválido. Opções: {', '.join(dict(Funcionario.SEXO_CHOICES))}", 'sexo')
 
-        # --- Salário ---
-        salario_str = row.get('salario', '').strip()
-        salario = 0.00
-        if salario_str:
+        salario = 0.0
+        if (salario_str := get('salario')):
             try:
                 salario = float(salario_str.replace(',', '.'))
             except ValueError:
-                raise ImportacaoError(
-                    f"Valor '{salario_str}' não é número válido.",
-                    column_name='salario',
-                )
+                raise ImportacaoError('Valor numérico inválido.', 'salario')
 
-        # --- Email (validação de duplicidade) ---
-        email = row.get('email_pessoal', '').strip() or None
-        if email and Funcionario.objects.filter(
+        email = get('email_pessoal') or None
+        if email and Funcionario._base_manager.filter(
             email_pessoal__iexact=email
         ).exclude(matricula=matricula).exists():
-            raise ImportacaoError(
-                f"E-mail '{email}' já cadastrado para outro funcionário.",
-                column_name='email_pessoal',
-            )
+            raise ImportacaoError('E-mail já está em uso.', 'email_pessoal')
 
-        # --- Persistência ---
         Funcionario.objects.update_or_create(
-            matricula=matricula,
+            matricula=matricula, filial=filial,
             defaults={
                 'nome_completo': nome_completo.upper(),
                 'data_admissao': data_admissao.date(),
                 'data_nascimento': data_nascimento.date() if data_nascimento is not None else None,
-                'cargo': cargo,
-                'funcao': funcao,
-                'departamento': departamento,
-                'filial': filial,
-                'cliente': cliente,
-                'status': status,
-                'salario': salario,
-                'email_pessoal': email,
-                'telefone': row.get('telefone', '').strip(),
-                'sexo': sexo,
+                'cargo': cargo, 'funcao': funcao, 'departamento': departamento,
+                'cliente': cliente, 'status': status, 'salario': salario,
+                'email_pessoal': email, 'telefone': get('telefone'), 'sexo': sexo,
             },
         )
 
     @staticmethod
-    def _parse_data(row, campo, obrigatorio=False):
-        """Converte string de data para datetime; retorna None se opcional e vazia."""
-        valor = row.get(campo, '').strip()
+    def _parse_data(valor, campo, obrigatorio):
         if not valor:
             if obrigatorio:
-                raise ImportacaoError("Este campo é obrigatório.", column_name=campo)
+                raise ImportacaoError('Este campo é obrigatório.', campo)
             return None
         data = pd.to_datetime(valor, dayfirst=True, errors='coerce')
         if pd.isna(data):
-            raise ImportacaoError(
-                f"Valor '{valor}' em formato inválido. Use DD-MM-AAAA.",
-                column_name=campo,
-            )
+            raise ImportacaoError('Formato inválido. Use DD-MM-AAAA.', campo)
         return data
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# FBVs — DOWNLOAD DE TEMPLATE E RELATÓRIO DE ERROS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 @app_permission_required(APP_LABEL)
 @ratelimit(key='user', rate='10/h', block=True)
 def baixar_modelo_funcionarios(request):
-    """Gera planilha modelo .xlsx com formatação profissional."""
-    df_modelo = pd.DataFrame(columns=COLUNAS_ESPERADAS)
-    output = BytesIO()
-
+    df = pd.DataFrame(columns=COLUNAS_ESPERADAS)
+    output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        df_modelo.to_excel(writer, index=False, sheet_name='Funcionarios')
+        df.to_excel(writer, index=False, sheet_name='Funcionarios')
+        wb, ws = writer.book, writer.sheets['Funcionarios']
+        wb.add_named_style(NamedStyle(name='text_style', number_format='@'))
 
-        workbook = writer.book
-        worksheet = writer.sheets['Funcionarios']
-
-        text_style = NamedStyle(name='text_style', number_format='@')
-        workbook.add_named_style(text_style)
-
-        header_font = Font(bold=True, color='FFFFFF', name='Calibri')
-        header_fill = PatternFill(start_color='4F81BD', end_color='4F81BD', fill_type='solid')
-        header_alignment = Alignment(horizontal='center', vertical='center')
-
-        for col_num, column_title in enumerate(df_modelo.columns, 1):
-            cell = worksheet.cell(row=1, column=col_num)
-            cell.font = header_font
-            cell.fill = header_fill
-            cell.alignment = header_alignment
-
-            if 'data_' in column_title:
+        for col, titulo in enumerate(df.columns, 1):
+            cell = ws.cell(row=1, column=col)
+            cell.font = Font(bold=True, color='FFFFFF', name='Calibri')
+            cell.fill = PatternFill(start_color='4F81BD', end_color='4F81BD', fill_type='solid')
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            if 'data_' in titulo:
                 for r in range(2, 5000):
-                    worksheet.cell(row=r, column=col_num).style = text_style
+                    ws.cell(row=r, column=col).style = 'text_style'
+            ws.column_dimensions[cell.column_letter].width = len(titulo) + 5
 
-            worksheet.column_dimensions[cell.column_letter].width = len(column_title) + 5
+        for choices, ref in ((Funcionario.STATUS_CHOICES, 'H2:H1048576'),
+                             (Funcionario.SEXO_CHOICES, 'I2:I1048576')):
+            dv = DataValidation(type='list', allow_blank=True,
+                                formula1=f'"{",".join(c[0] for c in choices)}"')
+            dv.add(ref)
+            ws.add_data_validation(dv)
+        ws.freeze_panes = 'A2'
 
-        # Validações de lista
-        status_options = f'"{",".join(c[0] for c in Funcionario.STATUS_CHOICES)}"'
-        dv_status = DataValidation(type='list', formula1=status_options, allow_blank=True)
-        dv_status.add('H2:H1048576')
-        worksheet.add_data_validation(dv_status)
-
-        sexo_options = f'"{",".join(c[0] for c in Funcionario.SEXO_CHOICES)}"'
-        dv_sexo = DataValidation(type='list', formula1=sexo_options, allow_blank=True)
-        dv_sexo.add('I2:I1048576')
-        worksheet.add_data_validation(dv_sexo)
-
-        worksheet.freeze_panes = 'A2'
-
-    output.seek(0)
-    response = HttpResponse(
-        output,
-        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    )
-    response['Content-Disposition'] = 'attachment; filename="modelo_importacao_funcionarios.xlsx"'
-    return response
+    return _arquivo_response(output.getvalue(), XLSX_MIME, 'modelo_importacao_funcionarios.xlsx')
 
 
 @app_permission_required(APP_LABEL)
 @ratelimit(key='user', rate='10/h', block=True)
 def baixar_relatorio_erros(request):
-    """Gera Excel com as linhas que continham erros durante o último upload."""
-    linhas_erro = request.session.pop('upload_erros', [])
+    erros = request.session.pop('upload_erros', [])
+    if not erros:
+        messages.warning(request, 'Não há relatório de erros para baixar.')
+        return redirect('departamento_pessoal:upload_funcionarios')
 
-    if not linhas_erro:
-        messages.warning(request, "Não há relatório de erros para baixar.")
-        return redirect(reverse('departamento_pessoal:upload_funcionarios'))
-
-    df = pd.DataFrame(linhas_erro)
-    output = BytesIO()
+    df = pd.DataFrame(erros).map(_celula_segura)
+    output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='Erros')
-    output.seek(0)
-
-    response = HttpResponse(
-        output,
-        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    )
-    response['Content-Disposition'] = 'attachment; filename="relatorio_erros_importacao.xlsx"'
-    return response
+    return _arquivo_response(output.getvalue(), XLSX_MIME, 'relatorio_erros_importacao.xlsx')
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# CRUD — FUNCIONÁRIOS
+# FUNCIONÁRIOS
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class FuncionarioListView(DPBaseMixin, ListView):
     permission_required = f'{APP_LABEL}.view_funcionario'
-    view_all_permissions = (
-        f'{APP_LABEL}.view_all_departamento_pessoal',
-        f'{APP_LABEL}.view_all_funcionario',
-    )
+    view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
     model = Funcionario
     template_name = 'departamento_pessoal/lista_funcionarios.html'
     context_object_name = 'funcionarios'
     paginate_by = 15
 
     def has_permission(self):
-        """Basta UMA permissão de visualização (a tupla antiga exigia todas)."""
-        user = self.request.user
-        if not user.is_authenticated:
-            return False
-        return (
-            user.is_superuser
-            or user.has_perm(f'{APP_LABEL}.view_funcionario')
-            or self.pode_ver_tudo()
+        u = self.request.user
+        return u.is_authenticated and (
+            u.is_superuser or u.has_perm(f'{APP_LABEL}.view_funcionario') or self.pode_ver_tudo()
         )
-
-    def dispatch(self, request, *args, **kwargs):
-        """Bloqueia quem não tem vínculo de funcionário e não vê tudo."""
-        if request.user.is_authenticated and not self.pode_ver_tudo():
-            try:
-                _ = request.user.funcionario
-            except ObjectDoesNotExist:
-                return render(request, 'errors/acesso_negado.html', {
-                    'titulo': 'Acesso Restrito',
-                    'mensagem': (
-                        'Sua conta não está vinculada a um registro de funcionário, '
-                        'por isso não é possível acessar o módulo de Departamento Pessoal.'
-                    ),
-                }, status=403)
-        return super().dispatch(request, *args, **kwargs)
 
     def _base_queryset(self):
-        """Camada 1 (filial) + Camada 2 (visibilidade). Fonte única da view."""
-        queryset = super().get_queryset()       # filial (ViewFilialScopedMixin)
-        return self.apply_visibility(queryset)  # perfil
+        return self.apply_visibility(super().get_queryset())
 
     def get_queryset(self):
-        queryset = self._base_queryset().select_related(
-            'cargo', 'departamento', 'cliente'
-        ).order_by('nome_completo')
-        return self._aplicar_filtros(queryset)
+        qs = self._base_queryset().select_related('cargo', 'departamento', 'cliente')
+        p = self.request.GET
 
-    def _aplicar_filtros(self, queryset):
-        """Busca geral + filtros específicos (nome, contrato, cargo)."""
-        params = self.request.GET
-
-        query = params.get('q', '').strip()
-        if query:
-            queryset = queryset.filter(
-                Q(nome_completo__icontains=query) |
-                Q(matricula__icontains=query) |
-                Q(cargo__nome__icontains=query) |
-                Q(cliente__contrato__icontains=query)
-            )
-
-        nome = params.get('nome', '').strip()
-        if nome:
-            queryset = queryset.filter(nome_completo__icontains=nome)
-
-        contrato = params.get('contrato', '').strip()
-        if contrato:
-            queryset = queryset.filter(cliente__contrato=contrato)
-
-        cargo_id = params.get('cargo', '').strip()
-        if cargo_id.isdigit():
-            queryset = queryset.filter(cargo_id=int(cargo_id))
-
-        return queryset
+        if (q := p.get('q', '').strip()):
+            qs = qs.filter(Q(nome_completo__icontains=q) | Q(matricula__icontains=q) |
+                           Q(cargo__nome__icontains=q) | Q(cliente__contrato__icontains=q))
+        if (nome := p.get('nome', '').strip()):
+            qs = qs.filter(nome_completo__icontains=nome)
+        if (contrato := p.get('contrato', '').strip()):
+            qs = qs.filter(cliente__contrato=contrato)
+        if (cargo := p.get('cargo', '').strip()).isdigit():
+            qs = qs.filter(cargo_id=int(cargo))
+        return qs.order_by('nome_completo')
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['filial_ativa'] = self.get_filial_ativa()
-        context['can_view_all'] = self.pode_ver_tudo()
-        context['current_q'] = self.request.GET.get('q', '')
+        ctx = super().get_context_data(**kwargs)
+        g = self.request.GET
+        base = self._base_queryset()
+        ctx.update({
+            'filial_ativa': self.get_filial_ativa(),
+            'can_view_all': self.pode_ver_tudo(),
+            'current_q': g.get('q', ''),
+            'filtro_nome': g.get('nome', ''),
+            'filtro_contrato': g.get('contrato', ''),
+            'filtro_cargo': g.get('cargo', ''),
+            'cargos_disponiveis': Cargo.objects.filter(
+                id__in=base.values_list('cargo_id', flat=True)).order_by('nome'),
+            'contratos_disponiveis': base.exclude(cliente__contrato__isnull=True)
+                .exclude(cliente__contrato='')
+                .values_list('cliente__contrato', flat=True).distinct().order_by('cliente__contrato'),
+        })
+        params = g.copy()
+        params.pop('page', None)
+        ctx['query_string'] = params.urlencode()
+        return ctx
 
-        context['filtro_nome'] = self.request.GET.get('nome', '')
-        context['filtro_contrato'] = self.request.GET.get('contrato', '')
-        context['filtro_cargo'] = self.request.GET.get('cargo', '')
-
-        # Opções dos selects: mesma filial + mesma visibilidade da listagem
-        base_qs = self._base_queryset()
-
-        context['cargos_disponiveis'] = Cargo.objects.filter(
-            id__in=base_qs.values_list('cargo_id', flat=True)
-        ).order_by('nome')
-
-        context['contratos_disponiveis'] = (
-            base_qs.exclude(cliente__contrato__isnull=True)
-            .exclude(cliente__contrato='')
-            .values_list('cliente__contrato', flat=True)
-            .distinct()
-            .order_by('cliente__contrato')
-        )
-
-        qs_params = self.request.GET.copy()
-        qs_params.pop('page', None)
-        context['query_string'] = qs_params.urlencode()
-
-        return context
 
 class FuncionarioCreateView(DPBaseMixin, FilialCreateMixin, CreateView):
     permission_required = f'{APP_LABEL}.add_funcionario'
@@ -710,74 +542,59 @@ class FuncionarioCreateView(DPBaseMixin, FilialCreateMixin, CreateView):
     extra_context = {'titulo_pagina': 'Cadastrar Novo Funcionário'}
 
     def get_form_kwargs(self):
-        kwargs = super().get_form_kwargs()
-        kwargs['request'] = self.request
-        return kwargs
+        return {**super().get_form_kwargs(), 'request': self.request}
 
     def get_success_url(self):
-        return reverse_lazy(
-            'departamento_pessoal:detalhe_funcionario',
-            kwargs={'pk': self.object.pk},
-        )
+        return reverse('departamento_pessoal:detalhe_funcionario', kwargs={'pk': self.object.pk})
 
     def form_valid(self, form):
-        form.instance._usuario_alocacao = self.request.user
-        form.instance._data_alocacao = form.cleaned_data.get("data_alteracao_contrato")
-        form.instance._obs_alocacao = form.cleaned_data.get("observacao_contrato") or ""
+        # Alocação inicial é criada pelo Funcionario.save() — não chamar o service aqui
+        inst = form.instance
+        inst._usuario_alocacao = self.request.user
+        inst._data_alocacao = form.cleaned_data.get('data_alteracao_contrato')
+        inst._obs_alocacao = form.cleaned_data.get('observacao_contrato') or ''
+        return super().form_valid(form)
 
-        response = super().form_valid(form)
-
-        return response
 
 class FuncionarioDetailView(DPBaseMixin, DetailView):
     permission_required = f'{APP_LABEL}.view_detalhe_funcionario'
-    view_all_permissions = (
-        f'{APP_LABEL}.view_all_departamento_pessoal',
-        f'{APP_LABEL}.view_all_funcionario',
-        f'{APP_LABEL}.view_detalhe_funcionario',
-    )
+    view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
     model = Funcionario
     template_name = 'departamento_pessoal/detalhe_funcionario.html'
     context_object_name = 'funcionario'
 
     def has_permission(self):
-        """Basta UMA das permissões (detalhe, ver todos da filial ou global)."""
-        user = self.request.user
-        return user.is_authenticated and (user.is_superuser or self.pode_ver_tudo())
+        u = self.request.user
+        return u.is_authenticated and (
+            u.is_superuser or u.has_perm(self.permission_required) or self.pode_ver_tudo()
+        )
 
     def get(self, request, *args, **kwargs):
         try:
             return super().get(request, *args, **kwargs)
         except Http404:
-            messages.warning(
-                request,
-                'Funcionário não encontrado na filial ativa ou fora do seu escopo de acesso.'
-            )
+            messages.warning(request, 'Funcionário não encontrado ou fora do seu escopo.')
             return redirect('departamento_pessoal:lista_funcionarios')
 
     def get_queryset(self):
-        qs = (
-            super().get_queryset()
-            .select_related('usuario', 'cargo', 'departamento', 'funcao', 'cliente', 'filial')
-            .prefetch_related(
-                Prefetch(
-                    'alocacoes',
-                    queryset=AlocacaoContrato.objects
-                        .select_related('cliente', 'registrado_por')
-                        .order_by('-data_inicio', '-criado_em'),
-                ),
-                'documentos_dp',
-            )
+        qs = super().get_queryset().select_related(
+            'usuario', 'cargo', 'departamento', 'funcao', 'cliente', 'filial',
+        ).prefetch_related(
+            Prefetch('alocacoes', queryset=AlocacaoContrato.objects
+                     .select_related('cliente', 'registrado_por')
+                     .order_by('-data_inicio', '-criado_em')),
+            'documentos_dp',
         )
         return self.apply_visibility(qs)
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['filial_ativa'] = self.get_filial_ativa()
-        context['alocacoes'] = self.object.alocacoes.select_related('registrado_por')
-        context['transferencias'] = self.object.transferencias.select_related(
+        ctx = super().get_context_data(**kwargs)
+        ctx['filial_ativa'] = self.get_filial_ativa()
+        ctx['pode_ver_salario'] = _pode_ver_salario(self.request.user)
+        ctx['alocacoes'] = self.object.alocacoes.all()
+        ctx['transferencias'] = self.object.transferencias.select_related(
             'contrato_origem', 'contrato_destino', 'registrado_por')
-        return context
+        return ctx
 
 
 class FuncionarioUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
@@ -788,46 +605,51 @@ class FuncionarioUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
     success_message = '🔄 Dados do funcionário atualizados com sucesso!'
 
     def get_queryset(self):
-        qs = super().get_queryset().select_related('usuario', 'cargo', 'departamento', 'funcao', 'cliente')
+        qs = super().get_queryset().select_related(
+            'usuario', 'cargo', 'departamento', 'funcao', 'cliente')
         return self.apply_visibility(qs)
 
     def get_form_kwargs(self):
-        kwargs = super().get_form_kwargs()
-        kwargs['request'] = self.request
-        return kwargs
+        return {**super().get_form_kwargs(), 'request': self.request}
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        if 'cliente' in form.fields:
+            form.fields['cliente'].queryset = _clientes_escopo(self.request)
+        return form
 
     def get_success_url(self):
-        return reverse_lazy(
-            'departamento_pessoal:detalhe_funcionario',
-            kwargs={'pk': self.object.pk},
-        )
+        return reverse('departamento_pessoal:detalhe_funcionario', kwargs={'pk': self.object.pk})
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['titulo_pagina'] = f"Editar: {self.object.nome_completo}"
-        context['filial_ativa'] = self.get_filial_ativa()
-        return context
+        ctx = super().get_context_data(**kwargs)
+        ctx['titulo_pagina'] = f'Editar: {self.object.nome_completo}'
+        ctx['filial_ativa'] = self.get_filial_ativa()
+        return ctx
 
+    @transaction.atomic
     def form_valid(self, form):
-        form.instance._usuario_alocacao = self.request.user
-        form.instance._data_alocacao = form.cleaned_data.get("data_alteracao_contrato")
-        form.instance._obs_alocacao = form.cleaned_data.get("observacao_contrato") or ""
-        cliente_antigo_id = form.initial.get('cliente')
+        cliente_antigo_id = Funcionario.objects.filter(pk=self.object.pk) \
+            .values_list('cliente_id', flat=True).first()
         novo_cliente = form.cleaned_data.get('cliente')
+        mudou = (novo_cliente.pk if novo_cliente else None) != cliente_antigo_id
+
+        # Salva sem trocar o cliente: o service é a fonte única da troca
+        if mudou:
+            form.instance.cliente_id = cliente_antigo_id
         response = super().form_valid(form)
 
-        if (novo_cliente.pk if novo_cliente else None) != cliente_antigo_id:
-            trocar_contrato(self.object, novo_cliente, usuario=self.request.user,
+        if mudou:
+            trocar_contrato(
+                self.object, novo_cliente, usuario=self.request.user,
                 data_inicio=form.cleaned_data.get('data_alteracao_contrato'),
-                observacao=form.cleaned_data.get('observacao_contrato') or
-                            'Alterado via edição do cadastro')
+                observacao=form.cleaned_data.get('observacao_contrato')
+                           or 'Alterado via edição do cadastro',
+            )
         return response
 
+
 class FuncionarioDeleteView(DPBaseMixin, DeleteView):
-    """
-    Exclusão/inativação de funcionário.
-    Suporta ações via POST: 'inativar' ou 'excluir'.
-    """
     permission_required = f'{APP_LABEL}.delete_funcionario'
     model = Funcionario
     template_name = 'departamento_pessoal/confirm_delete.html'
@@ -838,64 +660,61 @@ class FuncionarioDeleteView(DPBaseMixin, DeleteView):
         return self.apply_visibility(super().get_queryset())
 
     def form_valid(self, form):
-        funcionario = self.get_object()
-        action = self.request.POST.get('action')
-
-        if action == 'inativar':
+        funcionario = self.object
+        if self.request.POST.get('action') == 'inativar':
             funcionario.status = 'INATIVO'
             funcionario.save(update_fields=['status'])
-            messages.warning(
-                self.request,
-                f"⚠️ O funcionário '{funcionario.nome_completo}' foi INATIVADO."
-            )
+            messages.warning(self.request, f"⚠️ '{funcionario.nome_completo}' foi INATIVADO.")
             return redirect(self.success_url)
 
-        nome_completo = funcionario.nome_completo
+        nome = funcionario.nome_completo
         response = super().form_valid(form)
-        messages.error(
-            self.request,
-            f"🗑️ O funcionário '{nome_completo}' foi EXCLUÍDO PERMANENTEMENTE."
-        )
+        messages.error(self.request, f"🗑️ '{nome}' foi EXCLUÍDO PERMANENTEMENTE.")
         return response
 
-# views.py
+
 class TransferirContratoView(DPBaseMixin, FormView):
     permission_required = f'{APP_LABEL}.change_funcionario'
     form_class = TransferenciaContratoForm
     template_name = 'departamento_pessoal/transferir_contrato.html'
 
-    def dispatch(self, request, *args, **kwargs):
-        self.funcionario = get_object_or_404(
-            self.apply_visibility(Funcionario.objects.all()), pk=kwargs['pk']
-        )
-        return super().dispatch(request, *args, **kwargs)
+    @property
+    def funcionario(self):
+        # Resolvido só após login/permissão (não no dispatch)
+        if not hasattr(self, '_funcionario'):
+            self._funcionario = get_object_or_404(
+                self.funcionarios_escopo().select_related('cliente'), pk=self.kwargs['pk'])
+        return self._funcionario
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'clientes_qs': _clientes_escopo(self.request)}
 
     def get_context_data(self, **kwargs):
         return super().get_context_data(funcionario=self.funcionario, **kwargs)
 
     def get_success_url(self):
         return reverse('departamento_pessoal:detalhe_funcionario',
-                       args=[self.funcionario.pk]) + '#contratos-pane'
+                       kwargs={'pk': self.funcionario.pk}) + '#contratos-pane'
 
+    @transaction.atomic
     def form_valid(self, form):
         destino = form.cleaned_data['cliente']
-        if self.funcionario.cliente == destino:
+        if self.funcionario.cliente_id == destino.pk:
             form.add_error('cliente', 'O funcionário já está neste contrato.')
             return self.form_invalid(form)
 
-        trocar_contrato(
-            self.funcionario, destino,
-            data_inicio=form.cleaned_data['data_inicio'],
-            usuario=self.request.user,
-            observacao=form.cleaned_data.get('observacao', ''),
-        )
+        try:
+            trocar_contrato(
+                self.funcionario, destino, usuario=self.request.user,
+                data_inicio=form.cleaned_data.get('data_inicio'),
+                observacao=form.cleaned_data.get('observacao') or '',
+            )
+        except ValidationError as e:
+            form.add_error('data_inicio', e.messages[0])
+            return self.form_invalid(form)
+
         messages.success(self.request, f'{self.funcionario.nome_completo} transferido para {destino}.')
         return redirect(self.get_success_url())
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# ADMISSÃO
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class FuncionarioAdmissaoView(DPBaseMixin, SuccessMessageMixin, UpdateView):
     permission_required = f'{APP_LABEL}.change_funcionario'
@@ -910,21 +729,33 @@ class FuncionarioAdmissaoView(DPBaseMixin, SuccessMessageMixin, UpdateView):
         return f"✅ Dados de admissão de '{self.object.nome_completo}' salvos com sucesso!"
 
     def get_success_url(self):
-        return reverse(
-            'departamento_pessoal:detalhe_funcionario',
-            kwargs={'pk': self.object.pk},
-        )
+        return reverse('departamento_pessoal:detalhe_funcionario', kwargs={'pk': self.object.pk})
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
+        ctx = super().get_context_data(**kwargs)
         prefixo = 'Editar Admissão de' if self.object.data_admissao else 'Registrar Admissão para'
-        context['titulo_pagina'] = f"{prefixo} {self.object.nome_completo}"
-        context['filial_ativa'] = self.get_filial_ativa()
-        return context
+        ctx['titulo_pagina'] = f'{prefixo} {self.object.nome_completo}'
+        ctx['filial_ativa'] = self.get_filial_ativa()
+        return ctx
+
+
+class FuncionarioHistoricoView(DPBaseMixin, DetailView):
+    permission_required = PERM_VIEW_ALL
+    model = Funcionario
+    template_name = 'departamento_pessoal/historico_funcionario.html'
+
+    def get_queryset(self):
+        return self.apply_visibility(super().get_queryset())
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['historico'] = self.object.history.select_related('history_user')
+        ctx['pode_ver_salario'] = _pode_ver_salario(self.request.user)
+        return ctx
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# CRUD — DEPARTAMENTOS
+# DEPARTAMENTOS / CARGOS
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class DepartamentoListView(DPBaseMixin, ListView):
@@ -934,13 +765,7 @@ class DepartamentoListView(DPBaseMixin, ListView):
     context_object_name = 'departamentos'
 
     def get_queryset(self):
-        qs = super().get_queryset().filter(ativo=True)
-        return self.apply_visibility(qs)
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['filial_ativa'] = self.get_filial_ativa()
-        return context
+        return self.apply_visibility(super().get_queryset().filter(ativo=True))
 
 
 class DepartamentoCreateView(DPBaseMixin, FilialCreateMixin, SuccessMessageMixin, CreateView):
@@ -962,14 +787,10 @@ class DepartamentoUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
     success_message = '🔄 Departamento atualizado com sucesso!'
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['titulo_pagina'] = f"Editar Departamento: {self.object.nome}"
-        return context
+        ctx = super().get_context_data(**kwargs)
+        ctx['titulo_pagina'] = f'Editar Departamento: {self.object.nome}'
+        return ctx
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# CRUD — CARGOS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class CargoListView(DPBaseMixin, ListView):
     permission_required = f'{APP_LABEL}.view_cargo'
@@ -979,13 +800,7 @@ class CargoListView(DPBaseMixin, ListView):
     paginate_by = 20
 
     def get_queryset(self):
-        qs = super().get_queryset().filter(ativo=True)
-        return self.apply_visibility(qs)
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['filial_ativa'] = self.get_filial_ativa()
-        return context
+        return self.apply_visibility(super().get_queryset().filter(ativo=True)).order_by('nome')
 
 
 class CargoCreateView(DPBaseMixin, FilialCreateMixin, SuccessMessageMixin, CreateView):
@@ -1007,460 +822,340 @@ class CargoUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
     success_message = '🔄 Cargo atualizado com sucesso!'
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['titulo_pagina'] = f"Editar Cargo: {self.object.nome}"
-        return context
+        ctx = super().get_context_data(**kwargs)
+        ctx['titulo_pagina'] = f'Editar Cargo: {self.object.nome}'
+        return ctx
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# CRUD — DOCUMENTOS
+# DOCUMENTOS
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class _DocumentoFilialScopedMixin(FilialAtivaMixin):
-    """Garante que documentos só sejam acessados dentro da filial ativa."""
+class DocumentoScopeMixin:
+    """Documento: filial via funcionário + visibilidade por funcionário."""
+    model = Documento
+    filial_field = 'funcionario__filial'
+    view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
 
     def get_queryset(self):
-        qs = super().get_queryset()
-        filial = self.get_filial_ativa()
+        qs = super().get_queryset().select_related('funcionario', 'funcionario__cargo')
+        return self.apply_visibility(qs, funcionario_field='funcionario')
 
-        if not filial and not self.request.user.is_superuser:
-            raise PermissionDenied("Nenhuma filial selecionada.")
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'funcionarios_qs': self.funcionarios_escopo()}
 
-        if filial:
-            qs = qs.filter(funcionario__filial=filial)
-        return qs
+    def get_success_url(self):
+        return reverse('departamento_pessoal:detalhe_funcionario',
+                       kwargs={'pk': self.object.funcionario_id})
 
 
-class DocumentoListView(DPBaseMixin, _DocumentoFilialScopedMixin, ListView):
+class DocumentoListView(DocumentoScopeMixin, DPBaseMixin, ListView):
     permission_required = f'{APP_LABEL}.view_documento'
-    model = Documento
     template_name = 'departamento_pessoal/lista_documentos.html'
     context_object_name = 'documentos'
     paginate_by = 20
 
     def get_queryset(self):
-        filial = self.get_filial_ativa()
-        if not filial:
-            messages.error(self.request, "Selecione uma filial para ver os documentos.")
-            return self.model.objects.none()
-
-        queryset = Documento.objects.filter(
-            funcionario__filial=filial
-        ).select_related('funcionario', 'funcionario__cargo')
-
-        tipo = self.request.GET.get('tipo', '')
-        if tipo:
-            queryset = queryset.filter(tipo_documento=tipo)
-
-        query = self.request.GET.get('q', '')
-        if query:
-            queryset = queryset.filter(
-                Q(funcionario__nome_completo__icontains=query) |
-                Q(numero__icontains=query)
-            )
-
-        return queryset.order_by('funcionario__nome_completo', 'tipo_documento')
+        qs = super().get_queryset()
+        if (tipo := self.request.GET.get('tipo', '')):
+            qs = qs.filter(tipo_documento=tipo)
+        if (q := self.request.GET.get('q', '').strip()):
+            qs = qs.filter(Q(funcionario__nome_completo__icontains=q) |
+                           Q(numero_hash=hash_documento(q)))
+        return qs.order_by('funcionario__nome_completo', 'tipo_documento')
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['tipos_documento'] = Documento.TIPO_CHOICES
-        context['filial_ativa'] = self.get_filial_ativa()
-        context['current_q'] = self.request.GET.get('q', '')
-        context['current_tipo'] = self.request.GET.get('tipo', '')
-        return context
+        ctx = super().get_context_data(**kwargs)
+        ctx.update({
+            'tipos_documento': Documento.TIPO_CHOICES,
+            'filial_ativa': self.get_filial_ativa(),
+            'current_q': self.request.GET.get('q', ''),
+            'current_tipo': self.request.GET.get('tipo', ''),
+        })
+        return ctx
 
 
-class DocumentoCreateView(DPBaseMixin, FilialCreateMixin, CreateView):
+class DocumentoCreateView(DocumentoScopeMixin, DPBaseMixin, FilialCreateMixin, CreateView):
     permission_required = f'{APP_LABEL}.add_documento'
-    model = Documento
     form_class = DocumentoForm
     template_name = 'departamento_pessoal/documento_form.html'
+
+    def _funcionario_alvo(self):
+        if not hasattr(self, '_alvo'):
+            pk = self.kwargs.get('funcionario_pk')
+            self._alvo = get_object_or_404(self.funcionarios_escopo(), pk=pk) if pk else None
+        return self._alvo
 
     def get_initial(self):
         initial = super().get_initial()
-        funcionario_pk = self.kwargs.get('funcionario_pk')
-        if funcionario_pk:
-            qs = Funcionario.objects.filter(pk=funcionario_pk)
-            filial = self.get_filial_ativa()
-            if filial:
-                qs = qs.filter(filial=filial)
-            funcionario = qs.first()
-            if funcionario:
-                initial['funcionario'] = funcionario
+        if (f := self._funcionario_alvo()):
+            initial['funcionario'] = f
         return initial
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        funcionario_pk = self.kwargs.get('funcionario_pk')
-        if funcionario_pk:
-            context['funcionario'] = Funcionario.objects.filter(pk=funcionario_pk).first()
-        context['filial_ativa'] = self.get_filial_ativa()
-        return context
+        ctx = super().get_context_data(**kwargs)
+        ctx['funcionario'] = self._funcionario_alvo()
+        ctx['filial_ativa'] = self.get_filial_ativa()
+        return ctx
 
     def form_valid(self, form):
         try:
-            messages.success(self.request, '✅ Documento adicionado com sucesso.')
-            return super().form_valid(form)
+            with transaction.atomic():
+                response = super().form_valid(form)
         except IntegrityError:
-            form.add_error(
-                None,
-                'Este funcionário já possui um documento deste tipo com o mesmo número.',
-            )
+            form.add_error(None, 'Este funcionário já possui um documento deste tipo com o mesmo número.')
             return self.form_invalid(form)
-
-    def get_success_url(self):
-        return reverse(
-            'departamento_pessoal:detalhe_funcionario',
-            kwargs={'pk': self.object.funcionario.pk},
-        )
+        messages.success(self.request, '✅ Documento adicionado com sucesso.')
+        return response
 
 
-class DocumentoUpdateView(DPBaseMixin, _DocumentoFilialScopedMixin, UpdateView):
+class DocumentoUpdateView(DocumentoScopeMixin, DPBaseMixin, UpdateView):
     permission_required = f'{APP_LABEL}.change_documento'
-    model = Documento
     form_class = DocumentoForm
     template_name = 'departamento_pessoal/documento_form.html'
 
-    def get_success_url(self):
-        messages.success(self.request, '🔄 Documento atualizado com sucesso.')
-        return reverse(
-            'departamento_pessoal:detalhe_funcionario',
-            kwargs={'pk': self.object.funcionario.pk},
-        )
-
     def form_valid(self, form):
         try:
-            return super().form_valid(form)
+            with transaction.atomic():
+                response = super().form_valid(form)
         except IntegrityError:
-            form.add_error(
-                'tipo_documento',
-                'Já existe outro registro deste tipo de documento para este funcionário.',
-            )
+            form.add_error('tipo_documento', 'Já existe outro registro deste tipo para este funcionário.')
             return self.form_invalid(form)
+        messages.success(self.request, '🔄 Documento atualizado com sucesso.')
+        return response
 
 
-class DocumentoDeleteView(DPBaseMixin, _DocumentoFilialScopedMixin, DeleteView):
+class DocumentoDeleteView(DocumentoScopeMixin, DPBaseMixin, DeleteView):
     permission_required = f'{APP_LABEL}.delete_documento'
-    model = Documento
     template_name = 'departamento_pessoal/confirm_delete.html'
     context_object_name = 'documento'
 
-    def get_success_url(self):
+    def form_valid(self, form):
+        response = super().form_valid(form)
         messages.success(self.request, '🗑️ Documento excluído com sucesso.')
-        return reverse_lazy(
-            'departamento_pessoal:detalhe_funcionario',
-            kwargs={'pk': self.object.funcionario.pk},
-        )
+        return response
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# PAINEL DP — DASHBOARD
+# PAINEL
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class PainelDPView(DPBaseMixin, TemplateView):
+class PainelDPView(DPBaseMixin, RequerVisaoFilialMixin, TemplateView):
     permission_required = f'{APP_LABEL}.view_funcionario'
+    view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
     template_name = 'departamento_pessoal/painel_dp.html'
-
-    STATUS_CORES = {
-        'ATIVO': '#10b981', 'FERIAS': '#f59e0b',
-        'AFASTADO': '#64748b', 'INATIVO': '#ef4444',
-    }
+    STATUS_CORES = {'ATIVO': '#10b981', 'FERIAS': '#f59e0b',
+                    'AFASTADO': '#64748b', 'INATIVO': '#ef4444'}
 
     def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['titulo_pagina'] = 'Painel de RH'
-
+        ctx = super().get_context_data(**kwargs)
+        ctx['titulo_pagina'] = 'Painel de RH'
         filial = self.get_filial_ativa()
-        context['filial_ativa'] = filial
+        ctx['filial_ativa'] = filial
 
         if not filial and not usuario_ve_todas_filiais(self.request.user):
-            context['sem_filial'] = True
-            messages.error(self.request, "Selecione uma filial para visualizar o painel.")
-            return context
+            ctx['sem_filial'] = True
+            messages.error(self.request, 'Selecione uma filial para visualizar o painel.')
+            return ctx
 
-        funcionarios_qs = self.filter_queryset_by_filial(Funcionario.objects.all())
-        departamentos_qs = self.filter_queryset_by_filial(Departamento.objects.filter(ativo=True))
-        cargos_qs = self.filter_queryset_by_filial(Cargo.objects.filter(ativo=True))
-
+        func_qs = self.filter_queryset_by_filial(Funcionario.objects.all())
+        depto_qs = self.filter_queryset_by_filial(Departamento.objects.filter(ativo=True))
+        cargo_qs = self.filter_queryset_by_filial(Cargo.objects.filter(ativo=True))
         hoje = timezone.localdate()
-        ativos = funcionarios_qs.filter(status='ATIVO')
+        ativos = func_qs.filter(status='ATIVO')
 
-        # --- KPIs ---
-        context['total_funcionarios_ativos'] = ativos.count()
-        context['total_departamentos'] = departamentos_qs.count()
-        context['total_cargos'] = cargos_qs.count()
-        context['admissoes_30_dias'] = funcionarios_qs.filter(
-            data_admissao__range=(hoje - timedelta(days=30), hoje)
-        ).count()
-        context['salario_medio'] = (
-            ativos.filter(salario__gt=0).aggregate(m=Avg('salario'))['m'] or 0
-        )
+        ctx.update({
+            'total_funcionarios_ativos': ativos.count(),
+            'total_departamentos': depto_qs.count(),
+            'total_cargos': cargo_qs.count(),
+            'admissoes_30_dias': func_qs.filter(
+                data_admissao__range=(hoje - timedelta(days=30), hoje)).count(),
+            'ultimos_funcionarios': func_qs.select_related('cargo', 'departamento')
+                .order_by('-criado_em', '-data_admissao', '-pk')[:5],
+            'pode_ver_salario': _pode_ver_salario(self.request.user),
+            'pode_ver_tudo': True,
+        })
+        if ctx['pode_ver_salario']:
+            ctx['salario_medio'] = ativos.filter(salario__gt=0).aggregate(m=Avg('salario'))['m'] or 0
 
-        # --- Últimos cadastros (CORREÇÃO) ---
-        context['ultimos_funcionarios'] = (
-            funcionarios_qs.select_related('cargo', 'departamento')
-            .order_by('-criado_em', '-data_admissao', '-pk')[:5]
-        )
+        por_depto = depto_qs.annotate(
+            total=Count('funcionarios', filter=Q(funcionarios__status='ATIVO'))
+        ).filter(total__gt=0).values('nome', 'total').order_by('-total')
+        ctx['depto_labels'] = [d['nome'] for d in por_depto]
+        ctx['depto_data'] = [d['total'] for d in por_depto]
 
-        # --- Por departamento (só os que têm ativos) ---
-        por_depto = (
-            departamentos_qs.annotate(
-                total=Count('funcionarios', filter=Q(funcionarios__status='ATIVO'))
-            ).filter(total__gt=0).values('nome', 'total').order_by('-total')
-        )
-        context['depto_labels'] = [d['nome'] for d in por_depto]
-        context['depto_data'] = [d['total'] for d in por_depto]
-
-        # --- Status (cor vinculada ao código, não à posição) ---
         status_map = dict(Funcionario.STATUS_CHOICES)
-        por_status = funcionarios_qs.values('status').annotate(total=Count('id')).order_by('status')
-        context['status_labels'] = [str(status_map.get(s['status'], s['status'])) for s in por_status]
-        context['status_data'] = [s['total'] for s in por_status]
-        context['status_cores'] = [self.STATUS_CORES.get(s['status'], '#94a3b8') for s in por_status]
+        por_status = func_qs.values('status').annotate(total=Count('id')).order_by('status')
+        ctx['status_labels'] = [str(status_map.get(s['status'], s['status'])) for s in por_status]
+        ctx['status_data'] = [s['total'] for s in por_status]
+        ctx['status_cores'] = [self.STATUS_CORES.get(s['status'], '#94a3b8') for s in por_status]
 
-        # --- Admissões nos últimos 12 meses ---
         inicio = (hoje.replace(day=1) - timedelta(days=335)).replace(day=1)
         por_mes = {
             (a['ano'], a['mes']): a['total']
-            for a in funcionarios_qs.filter(data_admissao__range=(inicio, hoje))
+            for a in func_qs.filter(data_admissao__range=(inicio, hoje))
             .annotate(ano=ExtractYear('data_admissao'), mes=ExtractMonth('data_admissao'))
             .values('ano', 'mes').annotate(total=Count('id'))
         }
         labels, data = [], []
         ano, mes = inicio.year, inicio.month
-        for _ in range(12):  # preenche meses sem admissão com 0
-            labels.append(f"{mes:02d}/{ano}")
+        for _ in range(12):
+            labels.append(f'{mes:02d}/{ano}')
             data.append(por_mes.get((ano, mes), 0))
             mes, ano = (1, ano + 1) if mes == 12 else (mes + 1, ano)
-        context['admissoes_labels'] = labels
-        context['admissoes_data'] = data
-
-        context['pode_ver_tudo'] = self.pode_ver_tudo()
-        return context
-
+        ctx['admissoes_labels'], ctx['admissoes_data'] = labels, data
+        return ctx
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # EXPORTAÇÕES
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class _BaseExportView(DPBaseMixin, View):
+@method_decorator(never_cache, name='dispatch')
+@method_decorator(ratelimit(key='user', rate='20/h', block=True), name='dispatch')
+class _BaseExportView(DPBaseMixin, RequerVisaoFilialMixin, View):
     permission_required = f'{APP_LABEL}.view_funcionario'
+    view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
 
     def get_scoped_queryset(self):
-        filial = self.get_filial_ativa()
-        if not filial and not self.request.user.is_superuser:
-            raise PermissionDenied("Nenhuma filial selecionada para exportar dados.")
+        if self.get_filial_ativa() is None and not usuario_ve_todas_filiais(self.request.user):
+            raise PermissionDenied('Selecione uma filial para exportar dados.')
+        return self.funcionarios_escopo().select_related(
+            'cargo', 'departamento', 'funcao', 'cliente', 'filial').order_by('nome_completo')
 
-        qs = Funcionario.objects.select_related('cargo', 'departamento', 'filial')
-        if filial:
-            qs = qs.filter(filial=filial)
-        return qs
+    @staticmethod
+    def tempo_empresa(admissao, demissao=None):
+        if not admissao:
+            return None
+        return round(((demissao or date.today()) - admissao).days / 365.25, 1)
 
 
 class ExportarFuncionariosExcelView(_BaseExportView):
     def get(self, request, *args, **kwargs):
         import openpyxl
-        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.styles import Border, Side
         from openpyxl.utils import get_column_letter
 
-        funcionarios = (
-            self.get_scoped_queryset()
-            .select_related("cargo", "departamento", "funcao", "cliente", "filial")
-            .all()
-        )
+        funcionarios = list(self.get_scoped_queryset())
+        ver_salario = _pode_ver_salario(request.user)
 
         colunas = [
-            ("Matrícula", 15),
-            ("Nome Completo", 32),
-            ("Sexo", 12),
-            ("Data de Nascimento", 16),
-            ("Idade", 8),
-            ("Email Pessoal", 28),
-            ("Telefone", 16),
-            ("Cargo", 26),
-            ("Função (SST)", 22),
-            ("Departamento", 22),
-            ("Cliente/Contrato", 24),
-            ("Filial", 20),
-            ("Data de Admissão", 16),
-            ("Data de Demissão", 16),
-            ("Tempo de Empresa (anos)", 12),
-            ("Salário", 14),
-            ("Status", 14),
+            ('Matrícula', 15), ('Nome Completo', 32), ('Sexo', 12), ('Data de Nascimento', 16),
+            ('Idade', 8), ('Email Pessoal', 28), ('Telefone', 16), ('Cargo', 26),
+            ('Função (SST)', 22), ('Departamento', 22), ('Cliente/Contrato', 24), ('Filial', 20),
+            ('Data de Admissão', 16), ('Data de Demissão', 16), ('Tempo de Empresa (anos)', 12),
         ]
+        if ver_salario:
+            colunas.append(('Salário', 14))
+        colunas.append(('Status', 14))
+        col_salario = len(colunas) - 1 if ver_salario else None
+        col_status = len(colunas)
 
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.title = "Funcionários"
+        ws.title = 'Funcionários'
 
-        # ── Estilos ──────────────────────────────────────────────────────────
-        header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
-        header_font = Font(color="FFFFFF", bold=True, size=11, name="Calibri")
-        header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        thin = Side(style="thin", color="B7B7B7")
+        thin = Side(style='thin', color='B7B7B7')
         border = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-        status_fill = {
-            "Ativo": PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid"),
-            "Inativo": PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid"),
-            "Férias": PatternFill(start_color="FFEB9C", end_color="FFEB9C", fill_type="solid"),
-            "Afastado": PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid"),
-        }
-        status_font = {
-            "Ativo": Font(color="006100", bold=True),
-            "Inativo": Font(color="9C0006", bold=True),
-            "Férias": Font(color="9C6500", bold=True),
-            "Afastado": Font(color="595959", bold=True),
+        centro = Alignment(horizontal='center', vertical='center')
+        zebra = PatternFill(start_color='F2F2F2', end_color='F2F2F2', fill_type='solid')
+        status_estilo = {
+            'Ativo': ('C6EFCE', '006100'), 'Inativo': ('FFC7CE', '9C0006'),
+            'Férias': ('FFEB9C', '9C6500'), 'Afastado': ('D9D9D9', '595959'),
         }
 
-        # ── Cabeçalho ────────────────────────────────────────────────────────
-        for col_idx, (titulo, largura) in enumerate(colunas, start=1):
-            cell = ws.cell(row=1, column=col_idx, value=titulo)
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = header_align
-            cell.border = border
-            ws.column_dimensions[get_column_letter(col_idx)].width = largura
-
+        for i, (titulo, largura) in enumerate(colunas, 1):
+            c = ws.cell(row=1, column=i, value=titulo)
+            c.fill = PatternFill(start_color='1F4E78', end_color='1F4E78', fill_type='solid')
+            c.font = Font(color='FFFFFF', bold=True, size=11, name='Calibri')
+            c.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            c.border = border
+            ws.column_dimensions[get_column_letter(i)].width = largura
         ws.row_dimensions[1].height = 28
-        ws.freeze_panes = "A2"
+        ws.freeze_panes = 'A2'
 
-        hoje = date.today()
-
-        def calc_tempo_empresa(admissao, demissao):
-            if not admissao:
-                return None
-            fim = demissao or hoje
-            dias = (fim - admissao).days
-            return round(dias / 365.25, 1)
-
-        # ── Linhas de dados ──────────────────────────────────────────────────
-        linha = 2
-        for f in funcionarios:
-            status_display = f.get_status_display()
-
+        fmt = lambda d: d.strftime('%d/%m/%Y') if d else '-'
+        for linha, f in enumerate(funcionarios, start=2):
+            status = f.get_status_display()
             valores = [
-                f.matricula,
-                f.nome_completo,
-                f.get_sexo_display() if f.sexo else "-",
-                f.data_nascimento.strftime("%d/%m/%Y") if f.data_nascimento else "-",
-                f.idade if f.idade is not None else "-",
-                f.email_pessoal or "-",
-                f.telefone or "-",
-                f.cargo.nome if f.cargo else "-",
-                f.funcao.nome if getattr(f, "funcao", None) else "-",
-                f.departamento.nome if f.departamento else "-",
-                f.cliente.nome if getattr(f, "cliente", None) else "-",
-                f.filial.nome if getattr(f, "filial", None) else "-",
-                f.data_admissao.strftime("%d/%m/%Y") if f.data_admissao else "-",
-                f.data_demissao.strftime("%d/%m/%Y") if f.data_demissao else "-",
-                calc_tempo_empresa(f.data_admissao, f.data_demissao) or "-",
-                float(f.salario) if f.salario is not None else 0,
-                status_display,
+                f.matricula, f.nome_completo,
+                f.get_sexo_display() if f.sexo else '-', fmt(f.data_nascimento),
+                f.idade if f.idade is not None else '-',
+                f.email_pessoal or '-', f.telefone or '-',
+                f.cargo.nome if f.cargo else '-', f.funcao.nome if f.funcao else '-',
+                f.departamento.nome if f.departamento else '-',
+                f.cliente.nome if f.cliente else '-', f.filial.nome if f.filial else '-',
+                fmt(f.data_admissao), fmt(f.data_demissao),
+                self.tempo_empresa(f.data_admissao, f.data_demissao) or '-',
             ]
+            if ver_salario:
+                valores.append(float(f.salario) if f.salario is not None else 0)
+            valores.append(status)
 
-            for col_idx, valor in enumerate(valores, start=1):
-                cell = ws.cell(row=linha, column=col_idx, value=valor)
-                cell.border = border
-                cell.alignment = Alignment(vertical="center")
+            for i, valor in enumerate(valores, 1):
+                c = ws.cell(row=linha, column=i, value=_celula_segura(valor))
+                c.border = border
+                c.alignment = Alignment(vertical='center')
+                if linha % 2 == 0:
+                    c.fill = zebra
+                if i == col_salario:
+                    c.number_format = 'R$ #,##0.00'
+                    c.alignment = Alignment(horizontal='right', vertical='center')
+                elif i in (5, 15):
+                    c.alignment = centro
+                elif i == col_status and status in status_estilo:
+                    bg, fg = status_estilo[status]
+                    c.fill = PatternFill(start_color=bg, end_color=bg, fill_type='solid')
+                    c.font = Font(color=fg, bold=True)
+                    c.alignment = centro
 
-                # Coluna Salário → formato moeda
-                if col_idx == 16:
-                    cell.number_format = 'R$ #,##0.00'
-                    cell.alignment = Alignment(horizontal="right", vertical="center")
+        ultima = len(funcionarios) + 1
+        ws.cell(row=ultima + 2, column=1, value='Total de Funcionários:').font = Font(bold=True)
+        ws.cell(row=ultima + 2, column=2, value=len(funcionarios)).font = Font(bold=True)
+        ws.auto_filter.ref = f'A1:{get_column_letter(len(colunas))}{ultima}'
 
-                # Coluna Idade / Tempo de Empresa → centralizado
-                if col_idx in (5, 15):
-                    cell.alignment = Alignment(horizontal="center", vertical="center")
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        logger.info('Export Excel DP por user=%s (%s registros)', request.user.pk, len(funcionarios))
+        return _arquivo_response(buffer.getvalue(), XLSX_MIME, 'relatorio_funcionarios.xlsx')
 
-                # Coluna Status → cor condicional
-                if col_idx == 17 and status_display in status_fill:
-                    cell.fill = status_fill[status_display]
-                    cell.font = status_font[status_display]
-                    cell.alignment = Alignment(horizontal="center", vertical="center")
-
-            # Zebra striping (linhas pares levemente cinza)
-            if linha % 2 == 0:
-                for col_idx in range(1, len(colunas) + 1):
-                    c = ws.cell(row=linha, column=col_idx)
-                    if not c.fill or c.fill.start_color.rgb in (None, "00000000"):
-                        c.fill = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
-
-            linha += 1
-
-        # ── Rodapé com totais ────────────────────────────────────────────────
-        total_linha = linha + 1
-        ws.cell(row=total_linha, column=1, value="Total de Funcionários:").font = Font(bold=True)
-        ws.cell(row=total_linha, column=2, value=funcionarios.count()).font = Font(bold=True)
-
-        ws.auto_filter.ref = f"A1:{get_column_letter(len(colunas))}{linha - 1}"
-
-        # ── Resposta HTTP ────────────────────────────────────────────────────
-        response = HttpResponse(
-            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
-        response["Content-Disposition"] = 'attachment; filename="relatorio_funcionarios.xlsx"'
-        wb.save(response)
-        return response
 
 class ExportarFuncionariosPDFView(_BaseExportView):
     def get(self, request, *args, **kwargs):
-        funcionarios = (
-            self.get_scoped_queryset()
-            .filter(status='ATIVO')
-            .select_related("cargo", "departamento", "funcao", "cliente", "filial")
-        )
-
-        hoje = date.today()
-
-        def calc_tempo_empresa(admissao):
-            if not admissao:
-                return None
-            dias = (hoje - admissao).days
-            return round(dias / 365.25, 1)
-
-        # Pré-calcula campos derivados para uso no template
+        funcionarios = list(self.get_scoped_queryset().filter(status='ATIVO'))
         for f in funcionarios:
-            f.tempo_empresa = calc_tempo_empresa(f.data_admissao)
+            f.tempo_empresa = self.tempo_empresa(f.data_admissao)
 
-        context = {
+        html = render_to_string('departamento_pessoal/relatorio_funcionarios_pdf.html', {
             'funcionarios': funcionarios,
-            'total_funcionarios': funcionarios.count(),
-            'data_emissao': timezone.now().strftime('%d/%m/%Y às %H:%M'),
+            'total_funcionarios': len(funcionarios),
+            'data_emissao': timezone.localtime().strftime('%d/%m/%Y às %H:%M'),
             'filial_ativa': self.get_filial_ativa(),
-        }
-        html_string = render_to_string(
-            'departamento_pessoal/relatorio_funcionarios_pdf.html', context
-        )
-        pdf_file = HTML(
-            string=html_string, base_url=request.build_absolute_uri()
-        ).write_pdf()
+            'pode_ver_salario': _pode_ver_salario(request.user),
+        }, request=request)
+        pdf = HTML(string=html, base_url=request.build_absolute_uri()).write_pdf()
+        logger.info('Export PDF DP por user=%s (%s registros)', request.user.pk, len(funcionarios))
+        return _arquivo_response(pdf, 'application/pdf', 'relatorio_funcionarios.pdf')
 
-        response = HttpResponse(pdf_file, content_type='application/pdf')
-        response['Content-Disposition'] = 'attachment; filename="relatorio_funcionarios.pdf"'
-        return response
 
 class ExportarFuncionariosWordView(_BaseExportView):
     def get(self, request, *args, **kwargs):
-        funcionarios = self.get_scoped_queryset().filter(status='ATIVO')
+        funcionarios = list(self.get_scoped_queryset().filter(status='ATIVO'))
+        filial = self.get_filial_ativa()
 
-        document = PyDocxDocument()
-        document.add_heading('Relatório de Colaboradores Ativos', level=1)
-
-        nome_filial = funcionarios.first().filial.nome if funcionarios.exists() else 'N/A'
-        document.add_paragraph(f"Filial: {nome_filial}")
-        document.add_paragraph(f"Data de Emissão: {timezone.now().strftime('%d/%m/%Y às %H:%M')}")
-        document.add_paragraph(f"Total de Colaboradores Listados: {len(funcionarios)}")
-        document.add_paragraph()
+        doc = PyDocxDocument()
+        doc.add_heading('Relatório de Colaboradores Ativos', level=1)
+        doc.add_paragraph(f"Filial: {filial.nome if filial else 'Todas'}")
+        doc.add_paragraph(f"Data de Emissão: {timezone.localtime().strftime('%d/%m/%Y às %H:%M')}")
+        doc.add_paragraph(f'Total de Colaboradores Listados: {len(funcionarios)}')
+        doc.add_paragraph()
 
         colunas = ['Matrícula', 'Nome Completo', 'Cargo', 'Departamento', 'Data de Admissão']
-        tabela = document.add_table(rows=1, cols=len(colunas))
+        tabela = doc.add_table(rows=1, cols=len(colunas))
         tabela.style = 'Table Grid'
-
-        for i, nome_coluna in enumerate(colunas):
+        for i, nome in enumerate(colunas):
             cell = tabela.rows[0].cells[i]
-            cell.text = nome_coluna
+            cell.text = nome
             cell.paragraphs[0].runs[0].font.bold = True
             cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
 
@@ -1473,112 +1168,156 @@ class ExportarFuncionariosWordView(_BaseExportView):
             row[4].text = f.data_admissao.strftime('%d/%m/%Y') if f.data_admissao else '-'
 
         buffer = io.BytesIO()
-        document.save(buffer)
-        buffer.seek(0)
-
-        response = HttpResponse(
-            buffer.getvalue(),
-            content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        )
-        response['Content-Disposition'] = 'attachment; filename="relatorio_colaboradores_ativos.docx"'
-        return response
+        doc.save(buffer)
+        logger.info('Export Word DP por user=%s (%s registros)', request.user.pk, len(funcionarios))
+        return _arquivo_response(buffer.getvalue(), DOCX_MIME, 'relatorio_colaboradores_ativos.docx')
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # IMPORTAÇÃO EM MASSA (serviço novo)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@app_permission_required(APP_LABEL)
-def download_modelo_funcionarios_view(request):
-    """Gera e retorna planilha modelo para download."""
-    filial = getattr(request.user, 'filial_ativa', None)
-    buffer = gerar_planilha_modelo(filial)
-
-    response = HttpResponse(
-        buffer.getvalue(),
-        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+def _pode_importar(user):
+    return user.is_superuser or (
+        user.has_perm(f'{APP_LABEL}.add_funcionario')
+        and (user.has_perm(PERM_VIEW_ALL) or user.has_perm(PERM_VIEW_ALL_FUNC))
     )
-    response['Content-Disposition'] = 'attachment; filename="modelo_importacao_funcionarios.xlsx"'
+
+
+@never_cache
+@app_permission_required(APP_LABEL)
+@ratelimit(key='user', rate='10/h', block=True)
+def download_modelo_funcionarios_view(request):
+    if not _pode_importar(request.user):
+        raise PermissionDenied
+    filial = resolver_filial_ativa(request.user, request)
+    if filial is None:
+        messages.error(request, 'Selecione uma filial ativa.')
+        return redirect('departamento_pessoal:lista_funcionarios')
+    buffer = gerar_planilha_modelo(filial)
+    return _arquivo_response(buffer.getvalue(), XLSX_MIME, 'modelo_importacao_funcionarios.xlsx')
+
+
+@app_permission_required(APP_LABEL)
+@ratelimit(key='user', rate='10/h', method='POST', block=True)
+def importacao_massa_funcionarios_view(request):
+    if not _pode_importar(request.user):
+        messages.error(request, 'Você não tem permissão para importar funcionários.')
+        return redirect('departamento_pessoal:lista_funcionarios')
+
+    filial = resolver_filial_ativa(request.user, request)
+    if filial is None:
+        messages.error(request, 'Nenhuma filial ativa. Selecione uma no menu superior.')
+        return redirect('departamento_pessoal:lista_funcionarios')
+
+    form = ImportacaoMassaFuncionarioForm(request.POST or None, request.FILES or None)
+    if request.method == 'POST':
+        if form.is_valid():
+            try:
+                resultado = processar_planilha(form.cleaned_data['arquivo'], filial)
+            except Exception:
+                logger.exception('Erro ao processar planilha (user=%s)', request.user.pk)
+                messages.error(request, 'Erro ao processar a planilha. Contate o suporte.')
+            else:
+                if resultado.get('sucessos'):
+                    messages.success(request, f"✅ {resultado['sucessos']} funcionário(s) importado(s).")
+                if resultado.get('erros'):
+                    messages.warning(request, f"⚠️ {resultado['erros']} linha(s) com erro.")
+                return render(request, 'departamento_pessoal/importacao_massa_resultado.html', {
+                    'resultado': resultado, 'form': ImportacaoMassaFuncionarioForm(),
+                })
+        else:
+            messages.error(request, 'Erro no formulário. Verifique os campos abaixo.')
+
+    return render(request, 'departamento_pessoal/importacao_massa.html', {'form': form})
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PROTEÇÃO ARQUIVOS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _servir_arquivo_protegido(field_file, nome_download):
+    """Entrega o arquivo depois da autorização. Usa X-Accel-Redirect (nginx) se configurado."""
+    if not field_file or not field_file.name:
+        raise Http404
+    try:
+        if not field_file.storage.exists(field_file.name):
+            raise Http404
+    except Exception:
+        raise Http404
+
+    csp = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'"
+    ext = os.path.splitext(field_file.name)[1].lower()
+    content_type = mimetypes.guess_type(field_file.name)[0] or 'application/octet-stream'
+    inline = content_type in _INLINE_SEGURO
+    filename = f'{nome_download}{ext}'
+
+    prefixo_accel = getattr(settings, 'PROTECTED_MEDIA_ACCEL_PREFIX', None)  # ex: '/protected/'
+    if prefixo_accel:
+        response = HttpResponse(content_type=content_type)
+        response['X-Accel-Redirect'] = f'{prefixo_accel}{field_file.name}'
+        disp = 'inline' if inline else 'attachment'
+        response['Content-Disposition'] = f'{disp}; filename="{filename}"'
+    else:
+        response = FileResponse(field_file.open('rb'), as_attachment=not inline,
+                                filename=filename, content_type=content_type)
+
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Referrer-Policy'] = 'no-referrer'
+    response['Content-Security-Policy'] = csp if content_type == 'application/pdf' else csp + '; sandbox'
     return response
 
 
-@app_permission_required(APP_LABEL)
-def importacao_massa_funcionarios_view(request):
-    """Upload e processamento da planilha de funcionários."""
-    
-    # Verificação de permissão
-    if not request.user.has_perm(f'{APP_LABEL}.add_funcionario'):
-        messages.error(request, "Você não tem permissão para importar funcionários.")
-        return redirect('departamento_pessoal:lista_funcionarios')
+@method_decorator(never_cache, name='dispatch')
+@method_decorator(ratelimit(key='user', rate='120/h', block=True), name='dispatch')
+class DocumentoAnexoView(DocumentoScopeMixin, DPBaseMixin, SingleObjectMixin, View):
+    """Anexo de documento: filial (via funcionário) + perfil (próprio x filial)."""
+    permission_required = f'{APP_LABEL}.view_documento'
 
-    # Verificação de filial ANTES do POST (evita confusão)
-    filial = getattr(request.user, 'filial_ativa', None)
-    if not filial and not request.user.is_superuser:
-        messages.error(
-            request,
-            "Nenhuma filial ativa. Selecione uma filial no menu superior antes de importar."
+    def get(self, request, *args, **kwargs):
+        doc = self.get_object()  # 404 se estiver fora do escopo
+        logger.info('Anexo documento=%s baixado por user=%s', doc.pk, request.user.pk)
+        eh_dono = doc.funcionario.usuario_id == request.user.pk
+        if doc.tipo_documento == 'ASO' and not eh_dono and not (
+            request.user.is_superuser or request.user.has_perm(f'{APP_LABEL}.view_aso')
+        ):
+            raise Http404
+        audit.info('DOWNLOAD user=%s ip=%s Documento:%s', request.user.pk,
+                   request.META.get('REMOTE_ADDR'), doc.pk)
+        nome = slugify(f'{doc.tipo_documento}-{doc.funcionario.matricula or doc.funcionario_id}')
+        return _servir_arquivo_protegido(doc.anexo, nome or f'documento-{doc.pk}')
+
+
+
+@method_decorator(never_cache, name='dispatch')
+class FuncionarioFotoView(DPBaseMixin, View):
+    """Foto 3x4: só funcionários dentro do escopo (filial + perfil)."""
+    permission_required = f'{APP_LABEL}.view_funcionario'
+    view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
+
+    def has_permission(self):
+        u = self.request.user
+        # Usuário comum vê a própria foto (o escopo restringe ao próprio registro)
+        return u.is_authenticated and (
+            u.is_superuser or u.has_perm(self.permission_required)
+            or self.pode_ver_tudo() or getattr(u, 'funcionario', None) is not None
         )
-        return redirect('departamento_pessoal:lista_funcionarios')
 
-    if request.method == 'POST':
-        form = ImportacaoMassaFuncionarioForm(request.POST, request.FILES)
-        
-        if form.is_valid():
-            try:
-                arquivo = form.cleaned_data['arquivo']
-                resultado = processar_planilha(arquivo, filial)
+    def get(self, request, pk, *args, **kwargs):
+        funcionario = get_object_or_404(self.funcionarios_escopo(), pk=pk)
+        return _servir_arquivo_protegido(funcionario.foto_3x4, f'foto-{funcionario.pk}')
 
-                # Mensagem de sucesso/erro baseada no resultado
-                if resultado.get('sucessos', 0) > 0:
-                    messages.success(
-                        request,
-                        f"✅ {resultado['sucessos']} funcionário(s) importado(s) com sucesso."
-                    )
-                if resultado.get('erros', 0) > 0:
-                    messages.warning(
-                        request,
-                        f"⚠️ {resultado['erros']} linha(s) com erro. Verifique o relatório abaixo."
-                    )
+class DocumentoAnexoRemoverView(DocumentoScopeMixin, DPBaseMixin, View):
+    permission_required = f"{APP_LABEL}.change_documento"
 
-                return render(
-                    request,
-                    'departamento_pessoal/importacao_massa_resultado.html',
-                    {
-                        'resultado': resultado,
-                        'form': ImportacaoMassaFuncionarioForm()
-                    },
-                )
-            except Exception as e:
-                import logging
-                logger = logging.getLogger(__name__)
-                logger.exception("Erro ao processar planilha de funcionários")
-                messages.error(
-                    request,
-                    f"Erro ao processar planilha: {str(e)}"
-                )
-                # Cai pro render com o form (preserva os dados)
-        else:
-            # Form inválido — mostra erros no template
-            messages.error(
-                request,
-                "Erro no formulário. Verifique os campos abaixo."
-            )
-    else:
-        form = ImportacaoMassaFuncionarioForm()
+    def post(self, request, pk):
+        # Reutiliza o mesmo queryset com escopo da DocumentoAnexoView.
+        doc = get_object_or_404(self.get_queryset(), pk=pk)
+        if doc.anexo:
+            doc.anexo.delete(save=False)
+            doc.anexo = None
+            doc.save(update_fields=["anexo"])
+            messages.success(request, "Anexo removido.")
+        return redirect("departamento_pessoal:lista_documentos")
 
-    return render(
-        request,
-        'departamento_pessoal/importacao_massa.html',
-        {'form': form},
-    )
-
-class FuncionarioHistoricoView(DPBaseMixin, DetailView):
-    permission_required = f'{APP_LABEL}.view_all_departamento_pessoal'
-    model = Funcionario
-    template_name = 'departamento_pessoal/historico_funcionario.html'
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['historico'] = self.object.history.all().select_related('history_user')
-        return context
 

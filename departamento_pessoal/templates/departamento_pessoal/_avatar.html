@@ -1,8 +1,7 @@
-
 {% load dp_extras %}
 {% with tam=size|default:36 %}
 {% if func.foto_3x4 %}
-    <img src="{{ func.foto_3x4.url }}" alt="" width="{{ tam }}" height="{{ tam }}"
+    <img src="{% url 'departamento_pessoal:funcionario_foto' func.pk %}" alt="" width="{{ tam }}" height="{{ tam }}"
          class="rounded-circle object-fit-cover" loading="lazy">
 {% else %}
     <span class="avatar-inicial" aria-hidden="true"
@@ -11,4 +10,5 @@
     </span>
 {% endif %}
 {% endwith %}
+
 

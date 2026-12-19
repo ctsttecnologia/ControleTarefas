@@ -3,6 +3,9 @@ from django.urls import path
 
 from .views import (
     # Painel
+    DocumentoAnexoRemoverView,
+    DocumentoAnexoView,
+    FuncionarioFotoView,
     PainelDPView,
     # Funcionários
     FuncionarioListView, FuncionarioDetailView, FuncionarioCreateView,
@@ -41,7 +44,7 @@ urlpatterns = [
     path('funcionarios/<int:pk>/admissao/', FuncionarioAdmissaoView.as_view(), name='adicionar_admissao'),
 
     path('funcionarios/<int:pk>/transferir/', TransferirContratoView.as_view(), name='transferir_contrato'),
-
+    path('funcionarios/<int:pk>/foto/', FuncionarioFotoView.as_view(), name='funcionario_foto'),
 
     # ─────────────────────────────────────────────────────
     # CRUD — Departamentos
@@ -49,6 +52,8 @@ urlpatterns = [
     path('departamentos/', DepartamentoListView.as_view(), name='lista_departamento'),
     path('departamentos/novo/', DepartamentoCreateView.as_view(), name='departamento_form'),
     path('departamentos/<int:pk>/editar/', DepartamentoUpdateView.as_view(), name='departamento_update'),
+
+    path('documentos/<int:pk>/anexo/', DocumentoAnexoView.as_view(), name='documento_anexo'),
 
     # ─────────────────────────────────────────────────────
     # CRUD — Cargos
@@ -66,6 +71,8 @@ urlpatterns = [
     path('documentos/<int:pk>/editar/', DocumentoUpdateView.as_view(), name='editar_documentos'),
     path('documentos/<int:pk>/excluir/', DocumentoDeleteView.as_view(), name='excluir_documento'),
 
+    path("documentos/<int:pk>/anexo/remover/", DocumentoAnexoRemoverView.as_view(), name="documento_anexo_remover"),
+    
     # ─────────────────────────────────────────────────────
     # Relatórios / Exportações
     # ─────────────────────────────────────────────────────

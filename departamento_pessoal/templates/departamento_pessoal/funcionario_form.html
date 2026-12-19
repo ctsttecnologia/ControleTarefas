@@ -1,5 +1,4 @@
 {% extends "departamento_pessoal/_base_dp.html" %}
-{% load secure_url %}
 {% load widget_tweaks %}
 {% load static %}
 
@@ -58,8 +57,8 @@
                     </label>
                     <div class="photo-upload-wrapper">
                         <div class="photo-preview" id="photo-preview">
-                            {% if form.instance.foto_3x4 %}
-                                <img src="{{ form.instance.foto_3x4.url }}" alt="Foto atual">
+                            {% if form.instance.pk and form.instance.foto_3x4 %}
+                                <img src="{% url 'departamento_pessoal:funcionario_foto' form.instance.pk %}" alt="Foto atual">
                             {% else %}
                                 <i class="bi bi-person-bounding-box"></i>
                             {% endif %}
@@ -224,18 +223,20 @@
                 </div>
 
                 <!-- ── Salário ── -->
-                <div class="col-md-6">
-                    <label class="form-label" for="{{ form.salario.id_for_label }}">
-                        {{ form.salario.label }}
-                    </label>
-                    <div class="input-group">
-                        <span class="input-group-text">R$</span>
-                        {% render_field form.salario class="form-control" placeholder="0,00" %}
+                {% if pode_ver_salario %} 
+                    <div class="col-md-6">
+                        <label class="form-label" for="{{ form.salario.id_for_label }}">
+                            {{ form.salario.label }}
+                        </label>
+                        <div class="input-group">
+                            <span class="input-group-text">R$</span>
+                            {% render_field form.salario class="form-control" placeholder="0,00" %}
+                        </div>
+                        {% if form.salario.errors %}
+                            <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.salario.errors.0 }}</div>
+                        {% endif %}
                     </div>
-                    {% if form.salario.errors %}
-                        <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.salario.errors.0 }}</div>
-                    {% endif %}
-                </div>
+                {% endif %}
             </div>
             <!-- SEÇÃO 4: ADMISSÃO E STATUS -->
             <div class="form-section-title">

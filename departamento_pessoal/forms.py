@@ -215,15 +215,19 @@ class FuncionarioForm(forms.ModelForm):
         return cleaned
 
 class TransferenciaContratoForm(forms.Form):
-    cliente = forms.ModelChoiceField(queryset=Cliente.objects.filter(estatus=True), label='Novo contrato')
-    data_inicio = forms.DateField(label='Início no novo contrato', widget=forms.DateInput(attrs={'type': 'date'}))
+    cliente = forms.ModelChoiceField(queryset=Cliente.objects.none(), label='Novo contrato')
+    data_inicio = forms.DateField(label='Início no novo contrato',
+                                  widget=forms.DateInput(attrs={'type': 'date'}))
     observacao = forms.CharField(required=False, max_length=255)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, clientes_qs=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['cliente'].queryset = (
+            clientes_qs if clientes_qs is not None else Cliente.objects.none()
+        ).filter(estatus=True)
         for f in self.fields.values():
-            f.widget.attrs.setdefault('class', 'form-select' if isinstance(f.widget, forms.Select) else 'form-control')
-
+            f.widget.attrs.setdefault(
+                'class', 'form-select' if isinstance(f.widget, forms.Select) else 'form-control')
 
 # --- Formulário de Documentos ---
 class DocumentoForm(forms.ModelForm):
@@ -303,38 +307,28 @@ class DocumentoForm(forms.ModelForm):
         'OUTRO': ['numero', 'outro_descricao', 'data_emissao', 'data_validade'],
     }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, funcionarios_qs=None, **kwargs):
         super().__init__(*args, **kwargs)
 
-        # Funcionário
-        self.fields['funcionario'].queryset = Funcionario.objects.order_by('nome_completo')
+        qs = funcionarios_qs if funcionarios_qs is not None else Funcionario.objects.none()
+        self.fields['funcionario'].queryset = qs.order_by('nome_completo')
         self.fields['funcionario'].empty_label = 'Selecione um funcionário'
 
-        # Bootstrap classes
-        for name, field in self.fields.items():
+        for field in self.fields.values():
             if isinstance(field.widget, forms.CheckboxInput):
                 field.widget.attrs.setdefault('class', 'form-check-input')
             elif isinstance(field.widget, forms.Select):
                 field.widget.attrs.setdefault('class', 'form-select')
-            elif isinstance(field.widget, forms.Textarea):
-                field.widget.attrs.setdefault('class', 'form-control')
-            elif isinstance(field.widget, forms.FileInput):
-                field.widget.attrs.setdefault('class', 'form-control')
             else:
                 field.widget.attrs.setdefault('class', 'form-control')
 
-        # Se funcionário pré-selecionado, esconde o campo
-        if 'initial' in kwargs and kwargs['initial'].get('funcionario'):
+        if kwargs.get('initial', {}).get('funcionario'):
             self.fields['funcionario'].widget = forms.HiddenInput()
 
-        # Todos os campos específicos não-obrigatórios no form
-        # (a obrigatoriedade é gerenciada no clean() do model)
-        campos_especificos = set()
-        for campos in self.CAMPOS_POR_TIPO.values():
-            campos_especificos.update(campos)
-        for campo in campos_especificos:
-            if campo in self.fields:
-                self.fields[campo].required = False
+        campos = {c for lista in self.CAMPOS_POR_TIPO.values() for c in lista}
+        for campo in campos & set(self.fields):
+            self.fields[campo].required = False
+
 
 
 # NOVO FORMULÁRIO PARA O PROCESSO DE ADMISSÃO

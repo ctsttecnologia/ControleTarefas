@@ -10,7 +10,6 @@ Arquitetura de Filial:
 """
 
 from datetime import date
-import hashlib
 from django.db.models import Q
 from django.utils import timezone
 from django.conf import settings
@@ -24,9 +23,22 @@ from core.upload import make_upload_path
 from core.validators import SecureFileValidator, SecureImageValidator
 from usuario.models import Filial
 from cliente.models import Cliente
-
+import hmac, hashlib, re
+from core.storage import PrivateMediaStorage
 from django_cryptography.fields import encrypt
 from simple_history.models import HistoricalRecords
+
+from django.conf import settings
+
+
+def hash_documento(valor):
+    """HMAC-SHA256 do número normalizado (só letras e dígitos, em maiúsculas)."""
+    if not valor:
+        return ''
+    normalizado = re.sub(r'[^0-9A-Za-z]', '', str(valor)).upper()
+    chave = settings.DOC_HASH_KEY.encode()
+    return hmac.new(chave, normalizado.encode(), hashlib.sha256).hexdigest()
+
 
 # ═════════════════════════════════════════════════════════════════════════════
 # DEPARTAMENTO
@@ -240,6 +252,7 @@ class Funcionario(models.Model):
     foto_3x4 = models.ImageField(
         _("Foto 3x4"),
         upload_to=make_upload_path("departamento_pessoal_foto"),
+        storage=PrivateMediaStorage(),
         validators=[SecureImageValidator("departamento_pessoal_foto")],
         null=True,
         blank=True,
@@ -530,6 +543,7 @@ class Documento(models.Model):
     anexo = models.FileField(
         _("Arquivo Anexado"),
         upload_to=make_upload_path("departamento_pessoal"),
+        storage=PrivateMediaStorage(),
         validators=[SecureFileValidator("departamento_pessoal")],
         blank=True,
         null=True,
@@ -739,36 +753,12 @@ class Documento(models.Model):
         verbose_name_plural = _("Documentos")
         unique_together = ("funcionario", "tipo_documento", "numero_hash")
         ordering = ["funcionario__nome_completo", "tipo_documento"]
+        permissions = [("view_aso", "Pode ver ASO (dado de saúde)")]
 
     def __str__(self):
         return f"{self.get_tipo_documento_display()} — {self.funcionario.nome_completo}"
 
     # ── Ciclo de vida ────────────────────────────────────────────────────────
-
-    def save(self, *args, **kwargs):
-        """
-        Herda a filial do Funcionário automaticamente (fonte única de verdade)
-        e remove arquivo antigo ao substituir, sanitizando imagens anexadas.
-        """
-        from core.upload import delete_old_file, sanitize_image
-
-        # ✅ Herança automática de filial — protege admin, inline, forms e shell
-        if self.funcionario_id and not self.filial_id:
-            self.filial_id = self.funcionario.filial_id
-
-        if self.pk:
-            delete_old_file(self, "anexo")
-
-        super().save(*args, **kwargs)
-
-        if self.anexo and self.anexo.name:
-            ext = self.anexo.name.rsplit(".", 1)[-1].lower()
-            if ext in ("jpg", "jpeg", "png", "webp"):
-                sanitize_image(self.anexo.path)
-
-        if self.numero:
-            self.numero_hash = hashlib.sha256(self.numero.encode()).hexdigest()
-        super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         """Remove arquivo físico ao excluir o registro."""
@@ -776,6 +766,31 @@ class Documento(models.Model):
 
         safe_delete_file(self, "anexo")
         super().delete(*args, **kwargs)
+
+    @staticmethod
+    def hash_documento(valor: str) -> str:
+        normalizado = re.sub(r"\W", "", valor or "").upper()
+        return hmac.new(
+            settings.DOC_HASH_KEY.encode(), normalizado.encode(), hashlib.sha256
+        ).hexdigest()
+
+
+    def save(self, *args, **kwargs):
+        from core.upload import delete_old_file, sanitize_image
+
+        if self.funcionario_id and not self.filial_id:
+            self.filial_id = self.funcionario.filial_id
+
+            self.numero_hash = hash_documento(self.numero)
+
+
+        if self.pk:
+            delete_old_file(self, "anexo")
+
+        super().save(*args, **kwargs)
+
+        if self.anexo and self.anexo.name.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            sanitize_image(self.anexo.path)
 
 
     def clean(self):

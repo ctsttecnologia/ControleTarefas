@@ -128,8 +128,11 @@
                             <dd class="col-sm-7">{{ funcionario.data_demissao|date:"d/m/Y"|default:"-" }}</dd>
                             <dt class="col-sm-5">Salário</dt>
                             <dd class="col-sm-7">
-                                {% if request.user|pode_ver_salario %}R$ {{ funcionario.salario|floatformat:"2g" }}
-                                {% else %}<span class="text-muted" title="Sem permissão">••••••</span>{% endif %}
+                                {% if pode_ver_salario %}
+                                    R$ {{ funcionario.salario|floatformat:"2g" }}
+                                {% else %}
+                                    <span class="text-muted" title="Sem permissão">••••••</span>
+                                {% endif %}
                             </dd>
                         </dl>
                     </div>

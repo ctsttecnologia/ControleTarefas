@@ -127,12 +127,14 @@
                             <td>
                                 <div class="d-flex align-items-center gap-2">
                                     {% if func.foto_3x4 %}
-                                    <img src="{{ func.foto_3x4.url }}" class="rounded-circle object-fit-cover" width="36" height="36" alt="">
-                                    {% else %}
-                                    <span class="avatar-inicial" style="background-color: {{ func.nome_completo|cor_avatar }};">
-                                        {{ func.nome_completo|iniciais }}
-                                    </span>
-                                    {% endif %}
+                                        <img src="{% url 'departamento_pessoal:funcionario_foto' func.pk %}"
+                                            class="rounded-circle object-fit-cover" width="36" height="36"
+                                            alt="" loading="lazy" referrerpolicy="no-referrer">
+                                        {% else %}
+                                        <span class="avatar-inicial" style="background-color: {{ func.nome_completo|cor_avatar }};">
+                                            {{ func.nome_completo|iniciais }}
+                                        </span>
+                                        {% endif %}
                                     <div>
                                         <div class="fw-semibold">{{ func.nome_completo }}</div>
                                         <small class="text-muted">{{ func.matricula }}</small>
