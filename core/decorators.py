@@ -1,6 +1,6 @@
 # core/decorators.py
 from functools import wraps
-
+from django.core.exceptions import PermissionDenied
 from django.contrib.auth.views import redirect_to_login
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
@@ -74,10 +74,7 @@ def app_permission_required(app_label):
                         'status': 'error',
                         'error': 'Voce nao possui permissao para acessar este modulo.',
                     }, status=403)
-                return render(request, 'core/acesso_negado.html', {
-                    'titulo': 'Acesso Negado',
-                    'mensagem': 'Voce nao possui permissao para acessar este modulo.',
-                }, status=403)
+                raise PermissionDenied
 
             return view_func(request, *args, **kwargs)
         return _wrapped_view

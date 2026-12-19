@@ -1,33 +1,56 @@
 # core/mixins.py
 import io
 import os
-from typing import Optional
 import uuid
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth.mixins import AccessMixin, PermissionRequiredMixin
+from django.contrib.auth.mixins import AccessMixin, PermissionRequiredMixin, LoginRequiredMixin, UserPassesTestMixin
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.db import models
 from django.db.models import Q, QuerySet
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
 from PIL import Image
+from django.views import View
 from core.magic_utils import get_mime_type
 
-from core.utils import get_filial_ativa
+from core.utils import get_filial_ativa, usuario_ve_todas_filiais
 from core.validators import SecureFileValidator
 from usuario.models import Filial
 from .forms import ChangeFilialForm
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import ObjectDoesNotExist
-from django.contrib.auth.mixins import UserPassesTestMixin
 from core.exceptions import ForaDaFilialError
+
 
 
 # =============================================================================
 # == MIXINS DE PERMISSÃO E ESCOPO (ARQUITETURA DE 3 NÍVEIS)
 # =============================================================================
+
+def _redirect_seguro(request, fallback='/'):
+    ref = request.META.get('HTTP_REFERER', '')
+    if url_has_allowed_host_and_scheme(ref, {request.get_host()}, request.is_secure()):
+        return redirect(ref)
+    return redirect(fallback)
+
+class SelecionarFilialView(LoginRequiredMixin, View):
+    def post(self, request):
+        fid = request.POST.get('filial_id')
+        if fid == '0':
+            if not usuario_ve_todas_filiais(request.user):
+                return HttpResponseForbidden()
+            request.session.pop('active_filial_id', None)
+        else:
+            permitidas = (Filial.objects.all() if usuario_ve_todas_filiais(request.user)
+                          else request.user.filiais_permitidas.all())  # ajuste ao seu model
+            filial = permitidas.filter(pk=fid).first()
+            if not filial:
+                messages.error(request, "Filial inválida.")
+                return _redirect_seguro(request)
+            request.session['active_filial_id'] = filial.id
+        return _redirect_seguro(request)
 
 def escopo_filial(qs, request, field="filial", incluir_globais=False):
     """Fonte única de escopo por filial (CBV e FBV)."""
@@ -869,3 +892,4 @@ class SolicitacaoFilialGuardMixin:
             messages.warning(request, "Este registro pertence a outra filial. "
                                       "Troque de filial na barra superior.")
             return redirect(self.redirect_url_name)
+

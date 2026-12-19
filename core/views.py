@@ -1,22 +1,24 @@
 # core/views.py
 import mimetypes
+from ntpath import join
 
 from django.conf import settings
 from django.db import close_old_connections
 from django.shortcuts import redirect, render, get_object_or_404
 from django.views import View
 from django.contrib import messages
-from django.contrib.auth.mixins import UserPassesTestMixin, LoginRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden
 from django.apps import apps
 from django.views.generic import TemplateView
 from prompt_toolkit.validation import ValidationError
+from core.mixins import escopo_filial
 from core.utils import get_filial_ativa, usuario_ve_todas_filiais
 from usuario.models import Filial
 import logging
 from django.contrib.auth.decorators import login_required
 from django.utils import timezone
-import json
+from django.db import transaction
 from django.contrib.contenttypes.models import ContentType
 from django.http import JsonResponse
 from django.urls import reverse
@@ -26,11 +28,17 @@ from django.core.cache import cache
 from .models import AssinavelMixin, TokenAssinaturaRemota
 from django.db import close_old_connections, models
 from django.core.exceptions import ValidationError 
-
+from django.utils.http import url_has_allowed_host_and_scheme
 
 
 
 logger = logging.getLogger(__name__)
+
+def _redirect_seguro(request, fallback='/'):
+    ref = request.META.get('HTTP_REFERER', '')
+    if url_has_allowed_host_and_scheme(ref, {request.get_host()}, request.is_secure()):
+        return redirect(ref)
+    return redirect(fallback)
 
 class HttpResponseTooManyRequests(HttpResponse):
     status_code = 429
@@ -59,18 +67,17 @@ GLOBAL_SCOPE_PERMS = {
     'documentos.documento': 'documentos.pode_gerenciar_todos_documentos',
 }
 
+INLINE_TYPES = {'application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'} # sem SVG
+
+ALLOWED_MODELS = {'documentos.documento', 'departamento_pessoal.documento'}  # allowlist
+
+
 class SecureFileDownloadView(LoginRequiredMixin, View):
     """
     Serve arquivos de FileFields pelo storage do próprio campo
     (ex.: PrivateMediaStorage/Cloudinary authenticated).
     A URL do CDN nunca é exposta ao navegador.
     """
-
-    INLINE_TYPES = {
-        'application/pdf',
-        'image/jpeg', 'image/png', 'image/gif',
-        'image/webp', 'image/svg+xml',
-    }
 
     def _pode_baixar(self, user, obj, field):
         if user.is_superuser:
@@ -87,19 +94,14 @@ class SecureFileDownloadView(LoginRequiredMixin, View):
         return user.has_perm(f'{m.app_label}.view_{m.model_name}')
 
     def _get_queryset(self, request, ModelClass):
-        """Escopo por filial; superuser e permissão global bypassam o thread-local."""
         manager = ModelClass._default_manager
-        user = request.user
-        perm_global = GLOBAL_SCOPE_PERMS.get(ModelClass._meta.label_lower)
+        perm = GLOBAL_SCOPE_PERMS.get(ModelClass._meta.label_lower)
+        if request.user.is_superuser or (perm and request.user.has_perm(perm)):
+            return manager.all_filiais() if hasattr(manager, 'all_filiais') else manager.all()
+        if any(f.name == 'filial' for f in ModelClass._meta.fields):
+            return escopo_filial(manager.all(), request)
+        return manager.none()
 
-        if user.is_superuser or (perm_global and user.has_perm(perm_global)):
-            if hasattr(manager, 'all_filiais'):
-                return manager.all_filiais()
-            return manager.all()
-
-        if hasattr(manager, 'for_request'):
-            return manager.for_request(request)
-        return manager.all()
 
     def get(self, request, app, model, pk, field):
         # 1. Model
@@ -107,6 +109,9 @@ class SecureFileDownloadView(LoginRequiredMixin, View):
             ModelClass = apps.get_model(app, model)
         except LookupError:
             raise Http404("Recurso não encontrado.")
+
+        if ModelClass._meta.label_lower not in ALLOWED_MODELS:
+            raise Http404
 
         # 2. Campo (só FileField de verdade)
         try:
@@ -143,54 +148,37 @@ class SecureFileDownloadView(LoginRequiredMixin, View):
 
         # 6. Resposta
         filename = file_field.name.split('/')[-1]
-        content_type, _ = mimetypes.guess_type(filename)
-        content_type = content_type or 'application/octet-stream'
-
-        response = FileResponse(file_obj, content_type=content_type)
-        disposition = 'inline' if content_type in self.INLINE_TYPES else 'attachment'
-        response['Content-Disposition'] = f'{disposition}; filename="{filename}"'
+        content_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+        response = FileResponse(
+            file_obj, content_type=content_type,
+            as_attachment=content_type not in INLINE_TYPES, filename=filename,
+        )
         response['X-Content-Type-Options'] = 'nosniff'
         response['Cache-Control'] = 'private, no-store'
+        response['Content-Security-Policy'] = 'sandbox'
         return response
+
 
 # ============================================================
 # VIEWS DE SELEÇÃO DE FILIAL
 # ============================================================
 
-class SelecionarFilialView(UserPassesTestMixin, View):
-
-    def test_func(self):
-        return self.request.user.is_authenticated
-
-    def post(self, request, *args, **kwargs):
-        filial_id = request.POST.get('filial_id')
-
-        if filial_id:
-            try:
-                if filial_id == '0':
-                    if 'active_filial_id' in request.session:
-                        del request.session['active_filial_id']
-                    messages.success(request, "Visão alterada para Todas as Filiais.")
-                else:
-                    filial = Filial.objects.get(pk=filial_id)
-                    request.session['active_filial_id'] = filial.id
-                    messages.success(request, f"Visão alterada para a filial: {filial.nome}.")
-
-            except (Filial.DoesNotExist, ValueError):
-                messages.error(request, "A filial selecionada é inválida ou ocorreu um erro.")
+class SelecionarFilialView(LoginRequiredMixin, View):
+    def post(self, request):
+        fid = request.POST.get('filial_id')
+        if fid == '0':
+            if not usuario_ve_todas_filiais(request.user):
+                return HttpResponseForbidden()
+            request.session.pop('active_filial_id', None)
         else:
-            messages.warning(request, "Nenhuma filial foi selecionada.")
-
-        return redirect(request.META.get('HTTP_REFERER', 'ferramentas:dashboard'))
-
-
-class SetFilialView(View):
-    def post(self, request, *args, **kwargs):
-        filial_id = request.POST.get('filial_id')
-        if filial_id:
-            request.session['filial_id'] = filial_id
-
-        return redirect(request.META.get('HTTP_REFERER', '/'))
+            permitidas = (Filial.objects.all() if usuario_ve_todas_filiais(request.user)
+                          else request.user.filiais_permitidas.all())  # ajuste ao seu model
+            filial = permitidas.filter(pk=fid).first()
+            if not filial:
+                messages.error(request, "Filial inválida.")
+                return _redirect_seguro(request)
+            request.session['active_filial_id'] = filial.id
+        return _redirect_seguro(request)
 
 
 # ============================================================
@@ -331,27 +319,23 @@ class GerarLinkAssinaturaView(LoginRequiredMixin, View):
     def post(self, request, app_label, model_name, object_id):
         content_type = get_object_or_404(ContentType, app_label=app_label, model=model_name)
         modelo = content_type.model_class()
-        if not issubclass(modelo, AssinavelMixin):
+        if not (hasattr(modelo, 'assinar_remotamente') and hasattr(modelo, 'dados_publicos_assinatura')):
             raise Http404
         if not request.user.has_perm(f'{app_label}.change_{model_name}'):
             return JsonResponse({'ok': False, 'erro': 'Sem permissão.'}, status=403)
         qs = modelo.objects.all()
         if not usuario_ve_todas_filiais(request.user) and hasattr(modelo, 'filial'):
             qs = qs.filter(filial=get_filial_ativa(request.user, request))
-        objeto = get_object_or_404(qs, pk=object_id)
+        objeto = get_object_or_404(escopo_filial(modelo._default_manager.all(), request)
+                           if hasattr(modelo, 'filial') else modelo._default_manager.all(),
+                           pk=object_id)
 
-        # Invalida tokens antigos ainda não usados para o mesmo objeto
         TokenAssinaturaRemota.objects.filter(
-            content_type=content_type,
-            object_id=object_id,
-            usado_em__isnull=True,
-        ).update(usado_em=timezone.now())
+            content_type=content_type, object_id=object_id,
+            usado_em__isnull=True, revogado_em__isnull=True,
+        ).update(revogado_em=timezone.now())
 
-        token_obj = TokenAssinaturaRemota.objects.create(
-            content_type=content_type,
-            object_id=object_id,
-            criado_por=request.user,
-        )
+        token_obj = TokenAssinaturaRemota.gerar(objeto, usuario=request.user) 
 
         link = request.build_absolute_uri(
             reverse('core:assinatura_remota', kwargs={'token': str(token_obj.token)})
@@ -366,112 +350,76 @@ class GerarLinkAssinaturaView(LoginRequiredMixin, View):
             'ok': True,
             'link': link,
             'expira_em': token_obj.expira_em.isoformat(),
+            'dados': objeto.dados_publicos_assinatura(),
         })
 
-def _rate_limit_excedido(request, chave_prefixo, limite=15, janela_segundos=600):
-    """Rate limiting simples por IP para rotas públicas sensíveis."""
-    ip = request.META.get('REMOTE_ADDR', 'desconhecido')
-    cache_key = f'{chave_prefixo}:{ip}'
-    tentativas = cache.get(cache_key, 0)
-    if tentativas >= limite:
-        return True
-    cache.set(cache_key, tentativas + 1, timeout=janela_segundos)
-    return False
+def _client_ip(request):
+    xff = request.META.get('HTTP_X_FORWARDED_FOR')
+    return xff.split(',')[0].strip() if xff else request.META.get('REMOTE_ADDR', '')
+
+def _rate_limit_excedido(request, prefixo, limite=15, janela=600):
+    key = f'{prefixo}:{_client_ip(request)}'
+    cache.add(key, 0, janela)
+    try:
+        return cache.incr(key) > limite
+    except ValueError:
+        return False
+
+
+def _ctx(token, token_obj, objeto, erro=None):
+    return {'token': token, 'dados': objeto.dados_publicos_assinatura(),
+            'tipo_objeto': token_obj.content_type.model, 'erro': erro}
+
+def _sem_cache(resp):
+    resp['Referrer-Policy'] = 'no-referrer'
+    resp['Cache-Control'] = 'no-store'
+    return resp
+
 
 class AssinaturaRemotaView(View):
-    """
-    Tela pública (sem login) para exibir o form de assinatura ou processar o POST.
-    """
-
     def get(self, request, token):
         if _rate_limit_excedido(request, 'assinatura_remota_get', limite=30):
-            return HttpResponseTooManyRequests(
-                "Muitas tentativas. Aguarde alguns minutos e tente novamente."
-            )
-
+            return HttpResponseTooManyRequests("Muitas tentativas. Aguarde.")
         token_obj = _obter_token_valido(token)
-        if not token_obj:
+        if not token_obj or token_obj.conteudo is None:
             return render(request, 'core/assinatura_remota_erro.html', status=404)
-
-        contexto = {
-            'token': token,
-            'objeto': token_obj.conteudo,
-            'tipo_objeto': token_obj.content_type.model,
-        }
-        return render(request, 'core/assinatura_remota_form.html', contexto)
+        return _sem_cache(render(request, 'core/assinatura_remota_form.html',
+                                 _ctx(token, token_obj, token_obj.conteudo)))
 
     def post(self, request, token):
         if _rate_limit_excedido(request, 'assinatura_remota_post', limite=10):
-            return HttpResponseTooManyRequests(
-                "Muitas tentativas. Aguarde alguns minutos e tente novamente."
-            )
-
-        token_obj = _obter_token_valido(token)
-        if not token_obj:
-            return render(request, 'core/assinatura_remota_erro.html', status=404)
-
-        objeto = token_obj.conteudo
-        ip = request.META.get('REMOTE_ADDR')
-
-        # ── Consentimento LGPD é obrigatório (defesa server-side) ──
-        if request.POST.get('consentimento_lgpd') != 'on':
-            contexto = {
-                'token': token,
-                'objeto': objeto,
-                'tipo_objeto': token_obj.content_type.model,
-                'erro': 'É necessário concordar com o tratamento dos dados (LGPD) para assinar.',
-            }
-            return render(request, 'core/assinatura_remota_form.html', contexto, status=400)
-
-        # ── Verificação de status de assinatura ──
-        if hasattr(objeto, 'pode_ser_assinado') and not objeto.pode_ser_assinado():
-            contexto = {
-                'token': token,
-                'objeto': objeto,
-                'tipo_objeto': token_obj.content_type.model,
-                'erro': 'Este registro já foi assinado anteriormente.',
-            }
-            return render(request, 'core/assinatura_remota_form.html', contexto, status=409)
-
-        if not hasattr(objeto, 'assinar_remotamente'):
-            logger.warning(
-                f'[ASSINATURA REMOTA] Objeto {token_obj.content_type.model} '
-                f'não possui método assinar_remotamente (token={token})'
-            )
-            return render(request, 'core/assinatura_remota_erro.html', {
-                'titulo': 'Não foi possível processar',
-                'mensagem': 'Este tipo de documento não suporta assinatura remota. Contate o suporte.',
-            }, status=500)
+            return HttpResponseTooManyRequests("Muitas tentativas. Aguarde.")
+        ip = _client_ip(request)
+        form = 'core/assinatura_remota_form.html'
 
         try:
-            objeto.assinar_remotamente(
-                post_data=request.POST,
-                files_data=request.FILES,
-                ip=ip,
-            )
+            with transaction.atomic():
+                token_obj = (TokenAssinaturaRemota.objects.select_for_update()
+                             .select_related('content_type').filter(token=token).first())
+                if not token_obj or not token_obj.valido or token_obj.conteudo is None:
+                    return render(request, 'core/assinatura_remota_erro.html', status=404)
+                objeto = token_obj.conteudo
+
+                if request.POST.get('consentimento_lgpd') != 'on':
+                    return render(request, form, _ctx(token, token_obj, objeto,
+                        'É necessário concordar com o tratamento dos dados (LGPD).'), status=400)
+                if not objeto.pode_ser_assinado():
+                    return render(request, form, _ctx(token, token_obj, objeto,
+                        'Este registro já foi assinado.'), status=409)
+
+                objeto.assinar_remotamente(post_data=request.POST,
+                                           files_data=request.FILES, ip=ip)
+                token_obj.marcar_utilizado(ip=ip)
         except ValidationError as e:
-            contexto = {
-                'token': token,
-                'objeto': objeto,
-                'tipo_objeto': token_obj.content_type.model,
-                'erro': str(e),
-            }
-            return render(request, 'core/assinatura_remota_form.html', contexto, status=400)
+            return render(request, form, _ctx(token, token_obj, objeto,
+                                              ' '.join(e.messages)), status=400)
         except Exception:
-            logger.exception(
-                f'[ASSINATURA REMOTA] Falha ao assinar objeto '
-                f'{token_obj.content_type.model} (id={token_obj.object_id}, token={token})'
-            )
+            logger.exception('[ASSINATURA REMOTA] Falha token_id=%s',
+                             getattr(token_obj, 'pk', None))
             return render(request, 'core/assinatura_remota_erro.html', {
                 'titulo': 'Erro ao processar assinatura',
-                'mensagem': 'Ocorreu um erro inesperado. Tente novamente ou contate o suporte.',
+                'mensagem': 'Ocorreu um erro inesperado. Tente novamente.',
             }, status=500)
 
-        token_obj.marcar_utilizado(ip=ip)
-
-        logger.info(
-            f'[ASSINATURA REMOTA] Assinatura concluída para '
-            f'{token_obj.content_type.model} (id={token_obj.object_id}), IP={ip}'
-        )
-
-        return render(request, 'core/assinatura_remota_sucesso.html')
+        logger.info('[ASSINATURA REMOTA] Concluída token_id=%s ip=%s', token_obj.pk, ip)
+        return _sem_cache(render(request, 'core/assinatura_remota_sucesso.html'))
