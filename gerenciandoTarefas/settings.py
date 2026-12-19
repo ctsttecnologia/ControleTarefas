@@ -18,7 +18,7 @@ from celery.schedules import crontab
 from core.upload_config import UPLOAD_CONFIG
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env", override=True)
+load_dotenv(BASE_DIR / ".env", override=False)
 
 logger = logging.getLogger(__name__)
 
