@@ -211,3 +211,216 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 {% endblock %}
 
+<!-- Assinar Termo -->
+{% extends "seguranca_trabalho/_base_sst.html" %}
+{% load i18n sst_extras %}
+
+{% block title %}Assinar Termo — {{ ficha.funcionario.nome_completo }}{% endblock %}
+
+{% block extra_css %}
+{{ block.super }}
+<style>
+    /* ── Assinar Termo — Específico ── */
+    .at-wrapper { max-width: 680px; margin: 0 auto; }
+
+    .at-canvas-wrapper {
+        position: relative;
+        border-radius: 0.6rem;
+        border: 2px dashed var(--sst-input-border);
+        background: #ffffff;
+        height: 200px;
+        cursor: crosshair;
+        transition: border-color 0.2s ease, border-style 0.2s ease;
+        overflow: hidden;
+    }
+
+    .at-canvas-wrapper:hover {
+        border-color: var(--sst-accent);
+    }
+
+    .at-canvas-wrapper.active {
+        border-color: var(--sst-success);
+        border-style: solid;
+    }
+
+    .at-canvas-wrapper.error {
+        border-color: var(--sst-danger);
+    }
+
+    .at-canvas-wrapper canvas {
+        touch-action: none;
+        width: 100%;
+        height: 100%;
+    }
+
+    .at-placeholder {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+        color: var(--sst-text-muted);
+        font-size: 0.85rem;
+        gap: 0.4rem;
+    }
+
+    @keyframes shake {
+        0%, 100% { transform: translateX(0); }
+        25% { transform: translateX(-6px); }
+        50% { transform: translateX(6px); }
+        75% { transform: translateX(-4px); }
+    }
+</style>
+{% endblock %}
+
+{% block sst_content %}
+
+<div class="sst-page-header">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            {% if perms.seguranca_trabalho.view_ficha or user.is_superuser %}
+            <h4><i class="bi bi-pen-fill me-2"></i>Assinar Termo de Responsabilidade</h4>
+            <span class="sst-page-subtitle">
+                {{ ficha.funcionario.nome_completo }} • Mat. {{ ficha.funcionario.matricula }}
+            </span>
+            {% endif %}
+        </div>
+        <a href="{% url 'seguranca_trabalho:ficha_detail' ficha.pk %}" class="sst-btn-header">
+            <i class="bi bi-arrow-left"></i> Voltar
+        </a>
+    </div>
+</div>
+
+<div class="at-wrapper">
+
+    <!-- Resumo do Termo -->
+    <div class="sst-card mb-4">
+        <div class="sst-card-header">
+            <i class="bi bi-file-earmark-text"></i>
+            <h6>Resumo do Termo</h6>
+        </div>
+        <div class="sst-card-body">
+            <div class="sst-alert sst-alert--warning" style="flex-direction:column; align-items:flex-start; gap:0.75rem;">
+                <div style="font-size:.87rem; line-height:1.65;">
+                    <p style="margin:0 0 0.5rem;">
+                        Declaro que recebi de <strong>CETEST ENGENHARIA E SERVIÇOS LTDA</strong>
+                        os Equipamentos de Proteção Individual – EPI's, comprometendo-me a usá-los em trabalho,
+                        zelando pela sua guarda e conservação.
+                    </p>
+                    <p style="margin:0; color:var(--sst-danger); font-weight:600; font-size:.82rem;">
+                        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                        O não uso dos EPI's constitui ato faltoso conforme artigo 158 da CLT.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Assinatura -->
+    <div class="sst-card">
+        <div class="sst-card-header sst-card-header--success">
+            <i class="bi bi-pen"></i>
+            <h6>Assinatura do Funcionário</h6>
+        </div>
+        <div class="sst-card-body">
+            <form method="post" id="form-assinatura">
+                {% csrf_token %}
+                <input type="hidden" name="assinatura_funcionario" id="id_assinatura_funcionario">
+                <input type="hidden" name="assinatura_base64" id="assinatura_base64">
+
+                <label class="sst-form-label mb-2">
+                    <i class="bi bi-pen me-1"></i> Assine no campo abaixo
+                </label>
+
+                <div id="canvas-wrapper" class="at-canvas-wrapper">
+                    <canvas id="signature-canvas"></canvas>
+                    <div id="canvas-placeholder" class="at-placeholder">
+                        <i class="bi bi-hand-index-thumb"></i>
+                        <span>Assine aqui com o dedo ou mouse</span>
+                    </div>
+                </div>
+            </form>
+        </div>
+        <div class="sst-card-footer">
+            <button type="button" id="btn-limpar" class="sst-btn-cancel">
+                <i class="bi bi-eraser"></i> Limpar
+            </button>
+            {% if perms.seguranca_trabalho.add_ficha or user.is_superuser %}
+            <button type="submit" form="form-assinatura" id="btn-salvar" class="sst-btn-success">
+                <i class="bi bi-check-lg"></i> Confirmar Assinatura
+            </button>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const canvas      = document.getElementById('signature-canvas');
+    const wrapper     = document.getElementById('canvas-wrapper');
+    const placeholder = document.getElementById('canvas-placeholder');
+
+    function resizeCanvas() {
+        const ratio = Math.max(window.devicePixelRatio || 1, 1);
+        canvas.width  = wrapper.offsetWidth * ratio;
+        canvas.height = wrapper.offsetHeight * ratio;
+        canvas.getContext('2d').scale(ratio, ratio);
+        canvas.style.width  = wrapper.offsetWidth + 'px';
+        canvas.style.height = wrapper.offsetHeight + 'px';
+        signaturePad.clear();
+        placeholder.classList.remove('d-none');
+        wrapper.classList.remove('active');
+    }
+
+    const signaturePad = new SignaturePad(canvas, {
+        backgroundColor: 'rgba(255, 255, 255, 0)',
+        penColor: '#1a1a2e',
+        minWidth: 1,
+        maxWidth: 2.5,
+    });
+
+    signaturePad.addEventListener('beginStroke', function () {
+        placeholder.classList.add('d-none');
+        wrapper.classList.add('active');
+        wrapper.classList.remove('error');
+    });
+
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    // Limpar
+    document.getElementById('btn-limpar').addEventListener('click', function () {
+        signaturePad.clear();
+        placeholder.classList.remove('d-none');
+        wrapper.classList.remove('active');
+    });
+
+    // Submit
+    document.getElementById('form-assinatura').addEventListener('submit', function (e) {
+        if (signaturePad.isEmpty()) {
+            e.preventDefault();
+            wrapper.classList.add('error');
+            wrapper.style.animation = 'shake 0.4s ease';
+            setTimeout(() => {
+                wrapper.classList.remove('error');
+                wrapper.style.animation = '';
+            }, 500);
+            return;
+        }
+        const dataUrl = signaturePad.toDataURL('image/png');
+        document.getElementById('assinatura_base64').value         = dataUrl;
+        document.getElementById('id_assinatura_funcionario').value = dataUrl;
+    });
+});
+</script>
+{% endblock %}
+
