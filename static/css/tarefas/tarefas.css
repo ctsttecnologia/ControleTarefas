@@ -1896,7 +1896,11 @@ body.kanban-dragging .kanban-column:hover .kanban-cards {
 }
 .dash-table tbody tr:hover { background: var(--tf-hover-bg); }
 .dash-table tbody tr:last-child td { border-bottom: none; }
-.dash-progress { width: 80px; height: 6px; background: var(--tf-divider); }
+.dash-progress {
+    width: 90px;
+    height: 6px;
+    flex-shrink: 0;
+}
 
 /* Tarefas recentes */
 .recent-task { display: flex; align-items: center; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid var(--tf-divider); }

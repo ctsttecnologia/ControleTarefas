@@ -1,10 +1,6 @@
 # Em chat/context_processors.py (ARQUIVO CORRIGIDO)
 
 from django.urls import reverse, NoReverseMatch
-from django.conf import settings
-from chat.models import ChatRoom
-from asgiref.sync import sync_to_async
-import json
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
 

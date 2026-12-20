@@ -996,7 +996,7 @@ class DashboardAnaliticoView(TarefasBaseMixin, TemplateView):
                 .annotate(total=Count('id', distinct=True))
                 .values_list('responsavel_id', 'total')
             )
-
+            
             performance = []
             for usuario in usuarios_qs:
                 ativas = ativas_por_user.get(usuario.pk, 0)
@@ -1004,16 +1004,11 @@ class DashboardAnaliticoView(TarefasBaseMixin, TemplateView):
                 if ativas == 0 and concl == 0:
                     continue
 
-                funcionario = getattr(usuario, 'funcionario', None)
-                foto_url = (
-                    funcionario.foto_3x4.url
-                    if funcionario and funcionario.foto_3x4 else None
-                )
                 total_trab = ativas + concl
                 performance.append({
                     'id': usuario.pk,
                     'username': usuario.get_full_name() or usuario.username,
-                    'foto_url': foto_url,
+                    'funcionario': getattr(usuario, 'funcionario', None),
                     'tarefas_ativas': ativas,
                     'tarefas_concluidas_30d': concl,
                     'produtividade': round(concl / total_trab * 100, 1) if total_trab else 0,

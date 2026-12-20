@@ -1,3 +1,4 @@
+
 # departamento_pessoal/views.py
 """
 Views do módulo Departamento Pessoal.
@@ -11,33 +12,34 @@ Camadas de acesso (todas as CBVs via DPBaseMixin):
 
 import io
 import logging
-from datetime import date, timedelta
 import mimetypes
 import os
-from django.conf import settings
-from django.http import FileResponse
-from django.utils.text import slugify
-from django.views.generic.detail import SingleObjectMixin
-from .models import hash_documento 
+from datetime import timedelta
+from pathlib import Path
+import urllib.request
+
 import pandas as pd
-from django.contrib.auth.decorators import login_required
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.messages.views import SuccessMessageMixin
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.contrib.staticfiles import finders
+from django.core.exceptions import PermissionDenied, SuspiciousFileOperation, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Prefetch, Q
 from django.db.models.functions import ExtractMonth, ExtractYear
-from django.http import Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.decorators import method_decorator
+from django.utils.text import slugify
 from django.views import View
-from django.views.decorators.cache import cache_control, never_cache
+from django.views.decorators.cache import never_cache
 from django.views.generic import (
     CreateView, DeleteView, DetailView, FormView, ListView, TemplateView, UpdateView,
 )
+from django.views.generic.detail import SingleObjectMixin
 from django_ratelimit.decorators import ratelimit
 from docx import Document as PyDocxDocument
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -48,8 +50,10 @@ from weasyprint import HTML
 from core.decorators import app_permission_required
 from core.mixins import (
     AppPermissionMixin, FilialCreateMixin, FuncionarioRequiredMixin,
-    ViewFilialScopedMixin, escopo_filial,
+    ViewFilialScopedMixin, escopo_filial, get_object_filial,
 )
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.utils.http import url_has_allowed_host_and_scheme
 from core.utils import get_filial_ativa as resolver_filial_ativa, usuario_ve_todas_filiais
 from seguranca_trabalho.models import Funcao
 
@@ -58,17 +62,12 @@ from .forms import (
     ImportacaoMassaFuncionarioForm, TransferenciaContratoForm, UploadFuncionariosForm,
 )
 from .models import (
-    AlocacaoContrato, Cargo, Cliente, Departamento, Documento, Funcionario,
+    AlocacaoContrato, Cargo, Cliente, Departamento, Documento, Funcionario, hash_documento,
 )
 from .services.contratos import trocar_contrato
 from .services.importacao_massa import gerar_planilha_modelo, processar_planilha
 
-from django.http import Http404
-from django.views.decorators.http import require_GET
-
-
-
-audit = logging.getLogger("lgpd.auditoria")
+audit = logging.getLogger('lgpd.auditoria')
 logger = logging.getLogger(__name__)
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -83,12 +82,14 @@ LIMITE_REGISTROS = 500
 PERM_VIEW_ALL = f'{APP_LABEL}.view_all_departamento_pessoal'
 PERM_VIEW_ALL_FUNC = f'{APP_LABEL}.view_all_funcionario'
 PERM_VIEW_SALARIO = f'{APP_LABEL}.view_salario'
+PERM_VIEW_ASO = f'{APP_LABEL}.view_aso'
 
 COLUNAS_ESPERADAS = [
     'matricula', 'nome_completo', 'data_admissao', 'data_nascimento',
     'email_pessoal', 'telefone', 'salario', 'status', 'sexo',
     'nome_cargo', 'cbo', 'nome_funcao', 'nome_departamento', 'nome_filial', 'nome_cliente',
 ]
+MODOS_DUPLICIDADE = ('atualizar', 'pular')
 
 _FORMULA_PREFIXOS = ('=', '+', '-', '@', '\t', '\r')
 XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -96,7 +97,7 @@ DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.docu
 
 # Tipos que podem abrir no navegador. SVG/HTML nunca: sempre download.
 _INLINE_SEGURO = {'application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'}
-
+_FOTO_MIMES = {'image/jpeg', 'image/png', 'image/webp'}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -114,16 +115,19 @@ def _tem_campo(model, nome):
     return any(f.name == nome for f in model._meta.get_fields())
 
 
-def _clientes_escopo(request):
-    """Clientes da filial ativa (se o model for filial-scoped)."""
-    qs = Cliente.objects.all()
-    if _tem_campo(Cliente, 'filial'):
-        qs = escopo_filial(qs, request)
-    return qs
-
-
 def _pode_ver_salario(user):
-    return user.is_superuser or user.has_perm(PERM_VIEW_SALARIO)
+    return bool(user.is_authenticated and (user.is_superuser or user.has_perm(PERM_VIEW_SALARIO)))
+
+
+def _pode_ver_aso(user):
+    return bool(user.is_authenticated and (user.is_superuser or user.has_perm(PERM_VIEW_ASO)))
+
+
+def _filtrar_aso(qs, user, campo_usuario='funcionario__usuario'):
+    """ASO (dado de saúde – LGPD art. 11): só o titular ou quem tem view_aso."""
+    if _pode_ver_aso(user):
+        return qs
+    return qs.exclude(Q(tipo_documento='ASO') & ~Q(**{campo_usuario: user}))
 
 
 def _arquivo_response(conteudo, content_type, filename):
@@ -132,6 +136,45 @@ def _arquivo_response(conteudo, content_type, filename):
     response['Cache-Control'] = 'no-store, private'
     response['X-Content-Type-Options'] = 'nosniff'
     return response
+
+
+def _url_fetcher_seguro(request):
+    """WeasyPrint: só data: URIs e arquivos estáticos locais (bloqueia SSRF)."""
+    static_base = request.build_absolute_uri(settings.STATIC_URL)
+    static_root = os.path.realpath(settings.STATIC_ROOT) if settings.STATIC_ROOT else None
+
+    def fetch(url, *args, **kwargs):
+        # data: URI — decodificado pelo próprio urllib (sem rede)
+        if url.startswith('data:'):
+            with urllib.request.urlopen(url) as resp:  # noqa: S310 (somente data:)
+                return {
+                    'string': resp.read(),
+                    'mime_type': resp.headers.get_content_type(),
+                }
+
+        if url.startswith(static_base):
+            rel = url[len(static_base):].split('?', 1)[0].split('#', 1)[0]
+            try:
+                caminho = finders.find(rel)
+            except SuspiciousFileOperation:
+                caminho = None
+            if not caminho and static_root:
+                candidato = os.path.realpath(os.path.join(static_root, rel))
+                if candidato.startswith(static_root + os.sep) and os.path.isfile(candidato):
+                    caminho = candidato
+            if caminho:
+                with open(caminho, 'rb') as fh:
+                    return {
+                        'string': fh.read(),
+                        'mime_type': mimetypes.guess_type(caminho)[0] or 'application/octet-stream',
+                        'filename': os.path.basename(caminho),
+                    }
+
+        logger.warning('WeasyPrint: URL bloqueada (%s)', url[:200])
+        raise ValueError('URL bloqueada')
+
+    return fetch
+
 
 
 class ImportacaoError(Exception):
@@ -217,18 +260,23 @@ class RequerVisaoFilialMixin:
         return super().has_permission() and self.pode_ver_tudo()
 
 
+class RequestFormKwargsMixin:
+    """Injeta o request no form (escopo de filial + permissão de salário)."""
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), 'request': self.request}
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # UPLOAD LEGADO
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class UploadFuncionariosView(DPBaseMixin, View):
+@method_decorator(never_cache, name='dispatch')
+class UploadFuncionariosView(DPBaseMixin, RequerVisaoFilialMixin, View):
     permission_required = f'{APP_LABEL}.add_funcionario'
     view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
     form_class = UploadFuncionariosForm
     template_name = 'departamento_pessoal/upload_funcionarios.html'
-
-    def has_permission(self):
-        return super().has_permission() and self.pode_ver_tudo()
 
     def _render(self, form):
         return render(self.request, self.template_name, {
@@ -250,12 +298,16 @@ class UploadFuncionariosView(DPBaseMixin, View):
             return self._render(form)
 
         try:
-            df = self._ler_e_validar_planilha(request.FILES['arquivo'])
+            df = self._ler_e_validar_planilha(form.cleaned_data['arquivo'])
         except ValueError as e:
             messages.error(request, str(e))
             return self._render(form)
 
-        modo = request.POST.get('duplicidade', 'atualizar')
+        modo = request.POST.get('duplicidade')
+        if modo not in MODOS_DUPLICIDADE:
+            modo = 'atualizar'
+
+        self._pode_salario = _pode_ver_salario(request.user)
         sucessos, erros = self._processar_dataframe(df, filial, modo)
 
         if erros:
@@ -265,6 +317,8 @@ class UploadFuncionariosView(DPBaseMixin, View):
                                     'Nenhum funcionário foi salvo. Baixe o relatório.')
         else:
             messages.success(request, f'Importação concluída! {sucessos} funcionário(s).')
+        audit.info('IMPORT_LEGADO user=%s filial=%s ok=%s erros=%s',
+                   request.user.pk, filial.pk, sucessos, len(erros))
         return redirect('departamento_pessoal:upload_funcionarios')
 
     def _ler_e_validar_planilha(self, arquivo):
@@ -309,7 +363,7 @@ class UploadFuncionariosView(DPBaseMixin, View):
             with transaction.atomic():
                 for index, row in df.iterrows():
                     linha = index + 2
-                    matricula = str(row.get('matricula', '')).strip()
+                    matricula = _celula_segura(str(row.get('matricula', '')).strip())
                     try:
                         self._processar_linha(row, filial, modo)
                         sucessos += 1
@@ -344,7 +398,8 @@ class UploadFuncionariosView(DPBaseMixin, View):
         if Funcionario._base_manager.filter(matricula=matricula).exclude(filial=filial).exists():
             raise ImportacaoError('Matrícula inválida para esta filial.', 'matricula')
 
-        if modo == 'pular' and Funcionario.objects.filter(matricula=matricula, filial=filial).exists():
+        if modo == 'pular' and Funcionario._base_manager.filter(
+                matricula=matricula, filial=filial).exists():
             raise ImportacaoError('Matrícula já existe. Linha pulada.', 'matricula')
 
         data_admissao = self._parse_data(get('data_admissao'), 'data_admissao', True)
@@ -392,30 +447,31 @@ class UploadFuncionariosView(DPBaseMixin, View):
             raise ImportacaoError(
                 f"Inválido. Opções: {', '.join(dict(Funcionario.SEXO_CHOICES))}", 'sexo')
 
-        salario = 0.0
-        if (salario_str := get('salario')):
+        email = (get('email_pessoal') or '').lower() or None
+        if email and Funcionario._base_manager.filter(email_pessoal__iexact=email) \
+                .exclude(matricula=matricula, filial=filial).exists():
+            raise ImportacaoError('E-mail inválido para esta filial.', 'email_pessoal')
+
+        defaults = {
+            'nome_completo': nome_completo.upper(),
+            'data_admissao': data_admissao.date(),
+            'data_nascimento': data_nascimento.date() if data_nascimento is not None else None,
+            'cargo': cargo, 'funcao': funcao, 'departamento': departamento,
+            'cliente': cliente, 'status': status,
+            'email_pessoal': email, 'telefone': get('telefone'), 'sexo': sexo,
+        }
+
+        # Salário: só com permissão e só se informado (célula vazia não zera)
+        if self._pode_salario and (salario_str := get('salario')):
             try:
-                salario = float(salario_str.replace(',', '.'))
+                defaults['salario'] = float(salario_str.replace('.', '').replace(',', '.')
+                                            if ',' in salario_str else salario_str)
             except ValueError:
                 raise ImportacaoError('Valor numérico inválido.', 'salario')
+            if defaults['salario'] < 0:
+                raise ImportacaoError('Valor não pode ser negativo.', 'salario')
 
-        email = get('email_pessoal') or None
-        if email and Funcionario._base_manager.filter(
-            email_pessoal__iexact=email
-        ).exclude(matricula=matricula).exists():
-            raise ImportacaoError('E-mail já está em uso.', 'email_pessoal')
-
-        Funcionario.objects.update_or_create(
-            matricula=matricula, filial=filial,
-            defaults={
-                'nome_completo': nome_completo.upper(),
-                'data_admissao': data_admissao.date(),
-                'data_nascimento': data_nascimento.date() if data_nascimento is not None else None,
-                'cargo': cargo, 'funcao': funcao, 'departamento': departamento,
-                'cliente': cliente, 'status': status, 'salario': salario,
-                'email_pessoal': email, 'telefone': get('telefone'), 'sexo': sexo,
-            },
-        )
+        Funcionario.objects.update_or_create(matricula=matricula, filial=filial, defaults=defaults)
 
     @staticmethod
     def _parse_data(valor, campo, obrigatorio):
@@ -429,6 +485,7 @@ class UploadFuncionariosView(DPBaseMixin, View):
         return data
 
 
+@never_cache
 @app_permission_required(APP_LABEL)
 @ratelimit(key='user', rate='10/h', block=True)
 def baixar_modelo_funcionarios(request):
@@ -460,6 +517,7 @@ def baixar_modelo_funcionarios(request):
     return _arquivo_response(output.getvalue(), XLSX_MIME, 'modelo_importacao_funcionarios.xlsx')
 
 
+@never_cache
 @app_permission_required(APP_LABEL)
 @ratelimit(key='user', rate='10/h', block=True)
 def baixar_relatorio_erros(request):
@@ -490,7 +548,7 @@ class FuncionarioListView(DPBaseMixin, ListView):
     def has_permission(self):
         u = self.request.user
         return u.is_authenticated and (
-            u.is_superuser or u.has_perm(f'{APP_LABEL}.view_funcionario') or self.pode_ver_tudo()
+            u.is_superuser or u.has_perm(self.permission_required) or self.pode_ver_tudo()
         )
 
     def _base_queryset(self):
@@ -500,12 +558,12 @@ class FuncionarioListView(DPBaseMixin, ListView):
         qs = self._base_queryset().select_related('cargo', 'departamento', 'cliente')
         p = self.request.GET
 
-        if (q := p.get('q', '').strip()):
+        if (q := p.get('q', '').strip()[:100]):
             qs = qs.filter(Q(nome_completo__icontains=q) | Q(matricula__icontains=q) |
                            Q(cargo__nome__icontains=q) | Q(cliente__contrato__icontains=q))
-        if (nome := p.get('nome', '').strip()):
+        if (nome := p.get('nome', '').strip()[:100]):
             qs = qs.filter(nome_completo__icontains=nome)
-        if (contrato := p.get('contrato', '').strip()):
+        if (contrato := p.get('contrato', '').strip()[:100]):
             qs = qs.filter(cliente__contrato=contrato)
         if (cargo := p.get('cargo', '').strip()).isdigit():
             qs = qs.filter(cargo_id=int(cargo))
@@ -534,15 +592,12 @@ class FuncionarioListView(DPBaseMixin, ListView):
         return ctx
 
 
-class FuncionarioCreateView(DPBaseMixin, FilialCreateMixin, CreateView):
+class FuncionarioCreateView(DPBaseMixin, RequestFormKwargsMixin, FilialCreateMixin, CreateView):
     permission_required = f'{APP_LABEL}.add_funcionario'
     model = Funcionario
     form_class = FuncionarioForm
     template_name = 'departamento_pessoal/funcionario_form.html'
     extra_context = {'titulo_pagina': 'Cadastrar Novo Funcionário'}
-
-    def get_form_kwargs(self):
-        return {**super().get_form_kwargs(), 'request': self.request}
 
     def get_success_url(self):
         return reverse('departamento_pessoal:detalhe_funcionario', kwargs={'pk': self.object.pk})
@@ -553,7 +608,9 @@ class FuncionarioCreateView(DPBaseMixin, FilialCreateMixin, CreateView):
         inst._usuario_alocacao = self.request.user
         inst._data_alocacao = form.cleaned_data.get('data_alteracao_contrato')
         inst._obs_alocacao = form.cleaned_data.get('observacao_contrato') or ''
-        return super().form_valid(form)
+        response = super().form_valid(form)
+        messages.success(self.request, '✅ Funcionário cadastrado com sucesso!')
+        return response
 
 
 class FuncionarioDetailView(DPBaseMixin, DetailView):
@@ -577,13 +634,14 @@ class FuncionarioDetailView(DPBaseMixin, DetailView):
             return redirect('departamento_pessoal:lista_funcionarios')
 
     def get_queryset(self):
+        docs = _filtrar_aso(Documento.objects.all(), self.request.user)
         qs = super().get_queryset().select_related(
             'usuario', 'cargo', 'departamento', 'funcao', 'cliente', 'filial',
         ).prefetch_related(
             Prefetch('alocacoes', queryset=AlocacaoContrato.objects
                      .select_related('cliente', 'registrado_por')
                      .order_by('-data_inicio', '-criado_em')),
-            'documentos_dp',
+            Prefetch('documentos_dp', queryset=docs),
         )
         return self.apply_visibility(qs)
 
@@ -591,13 +649,14 @@ class FuncionarioDetailView(DPBaseMixin, DetailView):
         ctx = super().get_context_data(**kwargs)
         ctx['filial_ativa'] = self.get_filial_ativa()
         ctx['pode_ver_salario'] = _pode_ver_salario(self.request.user)
+        ctx['pode_ver_aso'] = _pode_ver_aso(self.request.user)
         ctx['alocacoes'] = self.object.alocacoes.all()
         ctx['transferencias'] = self.object.transferencias.select_related(
             'contrato_origem', 'contrato_destino', 'registrado_por')
         return ctx
 
 
-class FuncionarioUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
+class FuncionarioUpdateView(DPBaseMixin, RequestFormKwargsMixin, SuccessMessageMixin, UpdateView):
     permission_required = f'{APP_LABEL}.change_funcionario'
     model = Funcionario
     form_class = FuncionarioForm
@@ -608,15 +667,6 @@ class FuncionarioUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
         qs = super().get_queryset().select_related(
             'usuario', 'cargo', 'departamento', 'funcao', 'cliente')
         return self.apply_visibility(qs)
-
-    def get_form_kwargs(self):
-        return {**super().get_form_kwargs(), 'request': self.request}
-
-    def get_form(self, form_class=None):
-        form = super().get_form(form_class)
-        if 'cliente' in form.fields:
-            form.fields['cliente'].queryset = _clientes_escopo(self.request)
-        return form
 
     def get_success_url(self):
         return reverse('departamento_pessoal:detalhe_funcionario', kwargs={'pk': self.object.pk})
@@ -629,7 +679,7 @@ class FuncionarioUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
 
     @transaction.atomic
     def form_valid(self, form):
-        cliente_antigo_id = Funcionario.objects.filter(pk=self.object.pk) \
+        cliente_antigo_id = Funcionario._base_manager.filter(pk=self.object.pk) \
             .values_list('cliente_id', flat=True).first()
         novo_cliente = form.cleaned_data.get('cliente')
         mudou = (novo_cliente.pk if novo_cliente else None) != cliente_antigo_id
@@ -640,12 +690,17 @@ class FuncionarioUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
         response = super().form_valid(form)
 
         if mudou:
-            trocar_contrato(
-                self.object, novo_cliente, usuario=self.request.user,
-                data_inicio=form.cleaned_data.get('data_alteracao_contrato'),
-                observacao=form.cleaned_data.get('observacao_contrato')
-                           or 'Alterado via edição do cadastro',
-            )
+            try:
+                trocar_contrato(
+                    self.object, novo_cliente, usuario=self.request.user,
+                    data_inicio=form.cleaned_data.get('data_alteracao_contrato'),
+                    observacao=form.cleaned_data.get('observacao_contrato')
+                               or 'Alterado via edição do cadastro',
+                )
+            except ValidationError as e:
+                transaction.set_rollback(True)
+                form.add_error('data_alteracao_contrato', e.messages[0])
+                return self.form_invalid(form)
         return response
 
 
@@ -663,12 +718,18 @@ class FuncionarioDeleteView(DPBaseMixin, DeleteView):
         funcionario = self.object
         if self.request.POST.get('action') == 'inativar':
             funcionario.status = 'INATIVO'
-            funcionario.save(update_fields=['status'])
+            campos = ['status']
+            if not funcionario.data_demissao:
+                funcionario.data_demissao = timezone.localdate()
+                campos.append('data_demissao')
+            funcionario.save(update_fields=campos)
+            audit.info('INATIVAR user=%s Funcionario:%s', self.request.user.pk, funcionario.pk)
             messages.warning(self.request, f"⚠️ '{funcionario.nome_completo}' foi INATIVADO.")
             return redirect(self.success_url)
 
-        nome = funcionario.nome_completo
+        nome, pk = funcionario.nome_completo, funcionario.pk
         response = super().form_valid(form)
+        audit.info('EXCLUIR user=%s Funcionario:%s', self.request.user.pk, pk)
         messages.error(self.request, f"🗑️ '{nome}' foi EXCLUÍDO PERMANENTEMENTE.")
         return response
 
@@ -687,7 +748,8 @@ class TransferirContratoView(DPBaseMixin, FormView):
         return self._funcionario
 
     def get_form_kwargs(self):
-        return {**super().get_form_kwargs(), 'clientes_qs': _clientes_escopo(self.request)}
+        return {**super().get_form_kwargs(),
+                'request': self.request, 'funcionario': self.funcionario}
 
     def get_context_data(self, **kwargs):
         return super().get_context_data(funcionario=self.funcionario, **kwargs)
@@ -698,25 +760,23 @@ class TransferirContratoView(DPBaseMixin, FormView):
 
     @transaction.atomic
     def form_valid(self, form):
-        destino = form.cleaned_data['cliente']
-        if self.funcionario.cliente_id == destino.pk:
-            form.add_error('cliente', 'O funcionário já está neste contrato.')
-            return self.form_invalid(form)
-
+        destino = form.cleaned_data['cliente']  # "mesmo contrato" já validado no form
         try:
             trocar_contrato(
                 self.funcionario, destino, usuario=self.request.user,
-                data_inicio=form.cleaned_data.get('data_inicio'),
+                data_inicio=form.cleaned_data['data_inicio'],
                 observacao=form.cleaned_data.get('observacao') or '',
             )
         except ValidationError as e:
+            transaction.set_rollback(True)
             form.add_error('data_inicio', e.messages[0])
             return self.form_invalid(form)
 
-        messages.success(self.request, f'{self.funcionario.nome_completo} transferido para {destino}.')
+        messages.success(self.request, 'Transferência registrada com sucesso.')
         return redirect(self.get_success_url())
 
-class FuncionarioAdmissaoView(DPBaseMixin, SuccessMessageMixin, UpdateView):
+
+class FuncionarioAdmissaoView(DPBaseMixin, RequestFormKwargsMixin, SuccessMessageMixin, UpdateView):
     permission_required = f'{APP_LABEL}.change_funcionario'
     model = Funcionario
     form_class = AdmissaoForm
@@ -739,7 +799,7 @@ class FuncionarioAdmissaoView(DPBaseMixin, SuccessMessageMixin, UpdateView):
         return ctx
 
 
-class FuncionarioHistoricoView(DPBaseMixin, DetailView):
+class FuncionarioHistoricoView(DPBaseMixin, RequerVisaoFilialMixin, DetailView):
     permission_required = PERM_VIEW_ALL
     model = Funcionario
     template_name = 'departamento_pessoal/historico_funcionario.html'
@@ -765,7 +825,7 @@ class DepartamentoListView(DPBaseMixin, ListView):
     context_object_name = 'departamentos'
 
     def get_queryset(self):
-        return self.apply_visibility(super().get_queryset().filter(ativo=True))
+        return self.apply_visibility(super().get_queryset().filter(ativo=True)).order_by('nome')
 
 
 class DepartamentoCreateView(DPBaseMixin, FilialCreateMixin, SuccessMessageMixin, CreateView):
@@ -832,14 +892,15 @@ class CargoUpdateView(DPBaseMixin, SuccessMessageMixin, UpdateView):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class DocumentoScopeMixin:
-    """Documento: filial via funcionário + visibilidade por funcionário."""
+    """Documento: filial via funcionário + perfil + restrição de ASO."""
     model = Documento
     filial_field = 'funcionario__filial'
     view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
 
     def get_queryset(self):
         qs = super().get_queryset().select_related('funcionario', 'funcionario__cargo')
-        return self.apply_visibility(qs, funcionario_field='funcionario')
+        qs = self.apply_visibility(qs, funcionario_field='funcionario')
+        return _filtrar_aso(qs, self.request.user)
 
     def get_form_kwargs(self):
         return {**super().get_form_kwargs(), 'funcionarios_qs': self.funcionarios_escopo()}
@@ -857,17 +918,21 @@ class DocumentoListView(DocumentoScopeMixin, DPBaseMixin, ListView):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        if (tipo := self.request.GET.get('tipo', '')):
+        tipo = self.request.GET.get('tipo', '')
+        if tipo in dict(Documento.TIPO_CHOICES):
             qs = qs.filter(tipo_documento=tipo)
-        if (q := self.request.GET.get('q', '').strip()):
+        if (q := self.request.GET.get('q', '').strip()[:100]):
             qs = qs.filter(Q(funcionario__nome_completo__icontains=q) |
                            Q(numero_hash=hash_documento(q)))
         return qs.order_by('funcionario__nome_completo', 'tipo_documento')
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        tipos = Documento.TIPO_CHOICES
+        if not _pode_ver_aso(self.request.user):
+            tipos = [t for t in tipos if t[0] != 'ASO']
         ctx.update({
-            'tipos_documento': Documento.TIPO_CHOICES,
+            'tipos_documento': tipos,
             'filial_ativa': self.get_filial_ativa(),
             'current_q': self.request.GET.get('q', ''),
             'current_tipo': self.request.GET.get('tipo', ''),
@@ -899,6 +964,9 @@ class DocumentoCreateView(DocumentoScopeMixin, DPBaseMixin, FilialCreateMixin, C
         return ctx
 
     def form_valid(self, form):
+        if form.cleaned_data.get('tipo_documento') == 'ASO' and not _pode_ver_aso(self.request.user):
+            form.add_error('tipo_documento', 'Você não tem permissão para registrar ASO.')
+            return self.form_invalid(form)
         try:
             with transaction.atomic():
                 response = super().form_valid(form)
@@ -915,6 +983,9 @@ class DocumentoUpdateView(DocumentoScopeMixin, DPBaseMixin, UpdateView):
     template_name = 'departamento_pessoal/documento_form.html'
 
     def form_valid(self, form):
+        if form.cleaned_data.get('tipo_documento') == 'ASO' and not _pode_ver_aso(self.request.user):
+            form.add_error('tipo_documento', 'Você não tem permissão para registrar ASO.')
+            return self.form_invalid(form)
         try:
             with transaction.atomic():
                 response = super().form_valid(form)
@@ -931,9 +1002,16 @@ class DocumentoDeleteView(DocumentoScopeMixin, DPBaseMixin, DeleteView):
     context_object_name = 'documento'
 
     def form_valid(self, form):
-        response = super().form_valid(form)
+        doc = self.object
+        funcionario_id = doc.funcionario_id
+        nome, storage = (doc.anexo.name, doc.anexo.storage) if doc.anexo else (None, None)
+        with transaction.atomic():
+            doc.delete()
+            if nome:
+                transaction.on_commit(lambda: storage.delete(nome))
+        audit.info('EXCLUIR_DOC user=%s Documento:%s', self.request.user.pk, self.kwargs.get('pk'))
         messages.success(self.request, '🗑️ Documento excluído com sucesso.')
-        return response
+        return redirect('departamento_pessoal:detalhe_funcionario', pk=funcionario_id)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -978,8 +1056,10 @@ class PainelDPView(DPBaseMixin, RequerVisaoFilialMixin, TemplateView):
         if ctx['pode_ver_salario']:
             ctx['salario_medio'] = ativos.filter(salario__gt=0).aggregate(m=Avg('salario'))['m'] or 0
 
+        # Conta só funcionários do escopo (evita contar de outras filiais via relação reversa)
         por_depto = depto_qs.annotate(
-            total=Count('funcionarios', filter=Q(funcionarios__status='ATIVO'))
+            total=Count('funcionarios', filter=Q(funcionarios__status='ATIVO',
+                                                 funcionarios__in=func_qs))
         ).filter(total__gt=0).values('nome', 'total').order_by('-total')
         ctx['depto_labels'] = [d['nome'] for d in por_depto]
         ctx['depto_data'] = [d['total'] for d in por_depto]
@@ -1027,7 +1107,12 @@ class _BaseExportView(DPBaseMixin, RequerVisaoFilialMixin, View):
     def tempo_empresa(admissao, demissao=None):
         if not admissao:
             return None
-        return round(((demissao or date.today()) - admissao).days / 365.25, 1)
+        return round(((demissao or timezone.localdate()) - admissao).days / 365.25, 1)
+
+    def _auditar(self, formato, total):
+        audit.info('EXPORT_%s user=%s ip=%s filial=%s registros=%s', formato,
+                   self.request.user.pk, self.request.META.get('REMOTE_ADDR'),
+                   getattr(self.get_filial_ativa(), 'pk', None), total)
 
 
 class ExportarFuncionariosExcelView(_BaseExportView):
@@ -1076,7 +1161,8 @@ class ExportarFuncionariosExcelView(_BaseExportView):
 
         fmt = lambda d: d.strftime('%d/%m/%Y') if d else '-'
         for linha, f in enumerate(funcionarios, start=2):
-            status = f.get_status_display()
+            status = str(f.get_status_display())
+            tempo = self.tempo_empresa(f.data_admissao, f.data_demissao)
             valores = [
                 f.matricula, f.nome_completo,
                 f.get_sexo_display() if f.sexo else '-', fmt(f.data_nascimento),
@@ -1086,7 +1172,7 @@ class ExportarFuncionariosExcelView(_BaseExportView):
                 f.departamento.nome if f.departamento else '-',
                 f.cliente.nome if f.cliente else '-', f.filial.nome if f.filial else '-',
                 fmt(f.data_admissao), fmt(f.data_demissao),
-                self.tempo_empresa(f.data_admissao, f.data_demissao) or '-',
+                tempo if tempo is not None else '-',
             ]
             if ver_salario:
                 valores.append(float(f.salario) if f.salario is not None else 0)
@@ -1116,7 +1202,7 @@ class ExportarFuncionariosExcelView(_BaseExportView):
 
         buffer = io.BytesIO()
         wb.save(buffer)
-        logger.info('Export Excel DP por user=%s (%s registros)', request.user.pk, len(funcionarios))
+        self._auditar('EXCEL', len(funcionarios))
         return _arquivo_response(buffer.getvalue(), XLSX_MIME, 'relatorio_funcionarios.xlsx')
 
 
@@ -1133,8 +1219,12 @@ class ExportarFuncionariosPDFView(_BaseExportView):
             'filial_ativa': self.get_filial_ativa(),
             'pode_ver_salario': _pode_ver_salario(request.user),
         }, request=request)
-        pdf = HTML(string=html, base_url=request.build_absolute_uri()).write_pdf()
-        logger.info('Export PDF DP por user=%s (%s registros)', request.user.pk, len(funcionarios))
+        pdf = HTML(
+            string=html,
+            base_url=request.build_absolute_uri('/'),
+            url_fetcher=_url_fetcher_seguro(request),
+        ).write_pdf()
+        self._auditar('PDF', len(funcionarios))
         return _arquivo_response(pdf, 'application/pdf', 'relatorio_funcionarios.pdf')
 
 
@@ -1169,7 +1259,7 @@ class ExportarFuncionariosWordView(_BaseExportView):
 
         buffer = io.BytesIO()
         doc.save(buffer)
-        logger.info('Export Word DP por user=%s (%s registros)', request.user.pk, len(funcionarios))
+        self._auditar('WORD', len(funcionarios))
         return _arquivo_response(buffer.getvalue(), DOCX_MIME, 'relatorio_colaboradores_ativos.docx')
 
 
@@ -1198,6 +1288,7 @@ def download_modelo_funcionarios_view(request):
     return _arquivo_response(buffer.getvalue(), XLSX_MIME, 'modelo_importacao_funcionarios.xlsx')
 
 
+@never_cache
 @app_permission_required(APP_LABEL)
 @ratelimit(key='user', rate='10/h', method='POST', block=True)
 def importacao_massa_funcionarios_view(request):
@@ -1214,11 +1305,16 @@ def importacao_massa_funcionarios_view(request):
     if request.method == 'POST':
         if form.is_valid():
             try:
-                resultado = processar_planilha(form.cleaned_data['arquivo'], filial)
+                resultado = processar_planilha(
+                    form.cleaned_data['arquivo'], filial,
+                    pode_salario=_pode_ver_salario(request.user),
+                )
             except Exception:
                 logger.exception('Erro ao processar planilha (user=%s)', request.user.pk)
                 messages.error(request, 'Erro ao processar a planilha. Contate o suporte.')
             else:
+                audit.info('IMPORT_MASSA user=%s filial=%s ok=%s erros=%s', request.user.pk,
+                           filial.pk, resultado.get('sucessos'), resultado.get('erros'))
                 if resultado.get('sucessos'):
                     messages.success(request, f"✅ {resultado['sucessos']} funcionário(s) importado(s).")
                 if resultado.get('erros'):
@@ -1231,18 +1327,22 @@ def importacao_massa_funcionarios_view(request):
 
     return render(request, 'departamento_pessoal/importacao_massa.html', {'form': form})
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
-# PROTEÇÃO ARQUIVOS
+# PROTEÇÃO DE ARQUIVOS
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _servir_arquivo_protegido(field_file, nome_download):
-    """Entrega o arquivo depois da autorização. Usa X-Accel-Redirect (nginx) se configurado."""
+    """Entrega o arquivo após autorização. Usa X-Accel-Redirect (nginx) se configurado."""
     if not field_file or not field_file.name:
         raise Http404
     try:
         if not field_file.storage.exists(field_file.name):
             raise Http404
+    except Http404:
+        raise
     except Exception:
+        logger.exception('Falha ao verificar arquivo protegido')
         raise Http404
 
     csp = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'"
@@ -1271,53 +1371,118 @@ def _servir_arquivo_protegido(field_file, nome_download):
 @method_decorator(never_cache, name='dispatch')
 @method_decorator(ratelimit(key='user', rate='120/h', block=True), name='dispatch')
 class DocumentoAnexoView(DocumentoScopeMixin, DPBaseMixin, SingleObjectMixin, View):
-    """Anexo de documento: filial (via funcionário) + perfil (próprio x filial)."""
+    """Anexo: filial (via funcionário) + perfil + ASO (já filtrado no queryset)."""
     permission_required = f'{APP_LABEL}.view_documento'
 
     def get(self, request, *args, **kwargs):
-        doc = self.get_object()  # 404 se estiver fora do escopo
-        logger.info('Anexo documento=%s baixado por user=%s', doc.pk, request.user.pk)
+        doc = self.get_object()  # 404 se fora do escopo (inclui ASO sem permissão)
         eh_dono = doc.funcionario.usuario_id == request.user.pk
-        if doc.tipo_documento == 'ASO' and not eh_dono and not (
-            request.user.is_superuser or request.user.has_perm(f'{APP_LABEL}.view_aso')
-        ):
-            raise Http404
+        if doc.tipo_documento == 'ASO' and not eh_dono and not _pode_ver_aso(request.user):
+            raise Http404  # defesa em profundidade
         audit.info('DOWNLOAD user=%s ip=%s Documento:%s', request.user.pk,
                    request.META.get('REMOTE_ADDR'), doc.pk)
         nome = slugify(f'{doc.tipo_documento}-{doc.funcionario.matricula or doc.funcionario_id}')
         return _servir_arquivo_protegido(doc.anexo, nome or f'documento-{doc.pk}')
 
 
+def _redirect_next(request, fallback):
+    """Redireciona para POST['next'] só se for do próprio host."""
+    destino = request.POST.get('next', '')
+    if destino and url_has_allowed_host_and_scheme(
+        destino, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(destino)
+    return redirect(fallback)
 
 @method_decorator(never_cache, name='dispatch')
-class FuncionarioFotoView(DPBaseMixin, View):
-    """Foto 3x4: só funcionários dentro do escopo (filial + perfil)."""
-    permission_required = f'{APP_LABEL}.view_funcionario'
-    view_all_permissions = (PERM_VIEW_ALL, PERM_VIEW_ALL_FUNC)
-
-    def has_permission(self):
-        u = self.request.user
-        # Usuário comum vê a própria foto (o escopo restringe ao próprio registro)
-        return u.is_authenticated and (
-            u.is_superuser or u.has_perm(self.permission_required)
-            or self.pode_ver_tudo() or getattr(u, 'funcionario', None) is not None
-        )
+@method_decorator(ratelimit(key='user', rate='600/h', block=True), name='dispatch')
+class FuncionarioFotoView(LoginRequiredMixin, View):
+    """
+    Avatar: qualquer usuário logado vê fotos de funcionários ATIVOS
+    da filial ativa (core.mixins.escopo_filial). Entrega só a imagem.
+    """
+    raise_exception = True  # 403 em vez de redirect (é uma <img>)
+    http_method_names = ['get', 'head']
 
     def get(self, request, pk, *args, **kwargs):
-        funcionario = get_object_or_404(self.funcionarios_escopo(), pk=pk)
-        return _servir_arquivo_protegido(funcionario.foto_3x4, f'foto-{funcionario.pk}')
+        base = (Funcionario._base_manager
+                .filter(pk=pk)
+                .exclude(foto_3x4='')
+                .exclude(foto_3x4__isnull=True)
+                .only('pk', 'foto_3x4', 'filial', 'status', 'usuario'))  # ajuste p/ 'user' se for o caso
+
+        # Própria foto: qualquer filial, qualquer status
+        funcionario = base.filter(usuario_id=request.user.pk).first()
+
+        # Terceiros: só ATIVO e dentro do escopo da filial
+        if funcionario is None:
+            funcionario = escopo_filial(base.filter(status='ATIVO'), request).first()
+
+        if funcionario is None:
+            raise Http404
+
+        if (mimetypes.guess_type(funcionario.foto_3x4.name)[0] or '') not in _FOTO_MIMES:
+            raise Http404
+
+        response = _servir_arquivo_protegido(funcionario.foto_3x4, f'avatar-{pk}')
+        response['Cache-Control'] = 'private, max-age=3600'
+        response['Vary'] = 'Cookie'
+        return response
+
+
+
+@method_decorator(ratelimit(key='user', rate='30/h', block=True), name='dispatch')
+class FuncionarioFotoRemoverView(FuncionarioRequiredMixin, View):
+    """
+    Remove a foto 3x4 (LGPD art. 18).
+    Titular: sempre. Quem tem change_funcionario: dentro da filial ativa.
+    """
+    http_method_names = ['post']
+
+    def post(self, request, pk, *args, **kwargs):
+        user = request.user
+        meu_func = getattr(request, 'funcionario', None)
+        eh_titular = meu_func is not None and meu_func.pk == pk
+
+        if eh_titular:
+            funcionario = meu_func
+        elif user.is_superuser or user.has_perm(f'{APP_LABEL}.change_funcionario'):
+            funcionario = get_object_filial(request, Funcionario._base_manager.all(), pk=pk)
+        else:
+            raise PermissionDenied
+
+        fallback = reverse('departamento_pessoal:funcionario_detail', args=[pk])
+
+        if not funcionario.foto_3x4:
+            messages.info(request, 'Este funcionário não possui foto.')
+            return _redirect_next(request, fallback)
+
+        storage, nome = funcionario.foto_3x4.storage, funcionario.foto_3x4.name
+        with transaction.atomic():
+            funcionario.foto_3x4 = None
+            funcionario.save(update_fields=['foto_3x4'])
+            transaction.on_commit(lambda: storage.delete(nome))
+
+        logger.info('Foto removida: funcionario=%s por user=%s (titular=%s)',
+                    funcionario.pk, user.pk, eh_titular)
+        messages.success(request, 'Foto removida com sucesso.')
+        return _redirect_next(request, fallback)
+
 
 class DocumentoAnexoRemoverView(DocumentoScopeMixin, DPBaseMixin, View):
-    permission_required = f"{APP_LABEL}.change_documento"
+    permission_required = f'{APP_LABEL}.change_documento'
+    http_method_names = ['post']
 
     def post(self, request, pk):
-        # Reutiliza o mesmo queryset com escopo da DocumentoAnexoView.
         doc = get_object_or_404(self.get_queryset(), pk=pk)
         if doc.anexo:
-            doc.anexo.delete(save=False)
-            doc.anexo = None
-            doc.save(update_fields=["anexo"])
-            messages.success(request, "Anexo removido.")
-        return redirect("departamento_pessoal:lista_documentos")
-
+            nome, storage = doc.anexo.name, doc.anexo.storage
+            with transaction.atomic():
+                doc.anexo = None
+                doc.save(update_fields=['anexo'])
+                transaction.on_commit(lambda: storage.delete(nome))
+            audit.info('REMOVE_ANEXO user=%s ip=%s Documento:%s', request.user.pk,
+                       request.META.get('REMOTE_ADDR'), doc.pk)
+            messages.success(request, 'Anexo removido.')
+        return redirect('departamento_pessoal:lista_documentos')
 

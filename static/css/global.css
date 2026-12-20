@@ -188,8 +188,10 @@ body.has-submenu {
 
 /* 🆕 Avatar do usuário no header */
 .header-avatar {
-    width: 35px;
-    height: 35px;
+    width: 32px;
+    height: 32px;
+    object-fit: cover;
+    border: 2px solid rgba(255,255,255,0.6);
     display: flex;
     align-items: center;
     justify-content: center;

@@ -65,8 +65,10 @@ pytest
 badges.txt
 chart.umd.js.map
 logs
+
 private_media
 
 # editor
 .vscode/
 vendor/
+

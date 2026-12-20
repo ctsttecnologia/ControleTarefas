@@ -28,7 +28,7 @@
             {% if tarefa.responsavel %}
                 {% with nome=tarefa.responsavel.get_full_name|default:tarefa.responsavel.username funcionario=tarefa.responsavel.funcionario %}
                     {% if funcionario and funcionario.foto_3x4 %}
-                        <img src="{% url 'departamento_pessoal:funcionario_foto' func.pk %}" 
+                        <img src="{% url 'departamento_pessoal:funcionario_foto' funcionario.pk %}" 
                              alt="{{ nome }}"
                              class="kanban-avatar kanban-avatar-img"
                              loading="lazy"

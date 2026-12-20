@@ -107,11 +107,18 @@
                             <!-- Menu do usuário -->
                             <div class="dropdown">
                                 <a href="#" class="nav-link dropdown-toggle text-white d-flex align-items-center gap-2"
-                                   data-bs-toggle="dropdown" aria-expanded="false">
-                                    <div class="rounded-circle d-flex align-items-center justify-content-center"
-                                         style="width: 32px; height: 32px; background-color: rgba(255,255,255,0.2); color: #fff; font-weight: 600;">
-                                        {{ user.username.0|upper }}
-                                    </div>
+                                    data-bs-toggle="dropdown" aria-expanded="false">
+                                    
+                                    {% with func=funcionario_atual %}
+                                        {% if func and func.foto_3x4 %}
+                                            {% include "departamento_pessoal/_avatar.html" with func=func size=32 extra_class="rounded-circle header-avatar" %}
+                                        {% else %}
+                                            <div class="rounded-circle d-flex align-items-center justify-content-center"
+                                                style="width: 32px; height: 32px; background-color: rgba(255,255,255,0.2); color: #fff; font-weight: 600;">
+                                                {{ user.get_full_name|default:user.username|slice:":1"|upper }}
+                                            </div>
+                                        {% endif %}
+                                    {% endwith %}
                                     <span class="d-none d-lg-inline">{{ user.get_full_name|default:user.username }}</span>
                                 </a>
                                 <ul class="dropdown-menu dropdown-menu-end shadow">

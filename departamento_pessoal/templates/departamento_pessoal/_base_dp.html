@@ -194,7 +194,12 @@
     .avatar-inicial[hidden],
     .avatar-wrap img[hidden] { display: none !important; }
     .module-header .avatar-inicial,
-    .module-header .avatar-wrap img { border: 3px solid rgba(255,255,255,.35); }
+    .module-header .avatar-wrap img { border: 3px solid rgba(255,255,255,.35);
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 50%; color: #fff; font-weight: 600; font-size: .85rem;
+    }
+    img + .avatar-inicial { display: none; }
+
 
     /* ============================================
        KPI CARDS

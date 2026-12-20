@@ -261,6 +261,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'core.context_processors.filial_context',
+                'core.context_processors.funcionario_atual',
                 'usuario.context_processors.usuario_filial_context',
                 'chat.context_processors.chat_global_data',
                 'pgr_gestao.context_processors.pgr_stats',

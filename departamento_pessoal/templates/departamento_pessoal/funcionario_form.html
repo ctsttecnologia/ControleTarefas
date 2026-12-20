@@ -1,12 +1,9 @@
 {% extends "departamento_pessoal/_base_dp.html" %}
-{% load widget_tweaks %}
-{% load static %}
+{% load widget_tweaks static %}
 
 {% block title %}{{ titulo_pagina }}{% endblock %}
-
-{% block extra_head %} {% endblock %}
-
 {% block nav_funcionarios %}active{% endblock %}
+
 {% block dp_content %}
 <div class="module-header d-flex justify-content-between align-items-center mb-4">
     <h1>
@@ -21,20 +18,15 @@
 <div class="content-card">
     <div class="content-card-body">
 
-        <!-- ══════ ERROS GLOBAIS ══════ -->
         {% if form.non_field_errors %}
         <div class="alert alert-danger">
             <i class="bi bi-exclamation-triangle-fill me-2"></i>
             <strong>Corrija os erros abaixo:</strong>
             <ul class="mb-0 mt-1">
-                {% for error in form.non_field_errors %}
-                    <li>{{ error }}</li>
-                {% endfor %}
+                {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
             </ul>
         </div>
-        {% endif %}
-
-        {% if form.errors and not form.non_field_errors %}
+        {% elif form.errors %}
         <div class="alert alert-warning">
             <i class="bi bi-exclamation-triangle-fill me-2"></i>
             <strong>Existem {{ form.errors|length }} campo(s) com erro.</strong> Verifique os destaques em vermelho abaixo.
@@ -45,40 +37,37 @@
             {% csrf_token %}
 
             <!-- SEÇÃO 1: IDENTIFICAÇÃO PESSOAL -->
-            <div class="form-section-title">
-                <i class="bi bi-person-vcard"></i> Identificação Pessoal
-            </div>
+            <div class="form-section-title"><i class="bi bi-person-vcard"></i> Identificação Pessoal</div>
 
             <div class="row g-3">
-                <!-- ── Foto 3x4 (com preview) ── -->
+                <!-- Foto 3x4 -->
                 <div class="col-12">
-                    <label class="form-label" for="{{ form.foto_3x4.id_for_label }}">
-                        {{ form.foto_3x4.label }}
-                    </label>
+                    <label class="form-label" for="foto-input">{{ form.foto_3x4.label }}</label>
                     <div class="photo-upload-wrapper">
                         <div class="photo-preview" id="photo-preview">
                             {% if form.instance.pk and form.instance.foto_3x4 %}
-                                <img src="{% url 'departamento_pessoal:funcionario_foto' form.instance.pk %}" alt="Foto atual">
+                                <img src="{% url 'departamento_pessoal:funcionario_foto' form.instance.pk %}"
+                                     alt="Foto atual" id="photo-preview-img">
+                                <i class="bi bi-person-bounding-box d-none" id="photo-preview-icon"></i>
                             {% else %}
-                                <i class="bi bi-person-bounding-box"></i>
+                                <img alt="Pré-visualização" id="photo-preview-img" class="d-none">
+                                <i class="bi bi-person-bounding-box" id="photo-preview-icon"></i>
                             {% endif %}
                         </div>
                         <div class="photo-upload-info">
-                            {% render_field form.foto_3x4 class="form-control" accept="image/*" id="foto-input" %}
+                            {% render_field form.foto_3x4 class="form-control" accept="image/jpeg,image/png" id="foto-input" %}
                             <div class="photo-upload-hint">
                                 <i class="bi bi-info-circle me-1"></i>
                                 Formatos aceitos: JPG, PNG. Tamanho recomendado: 300x400px.
                             </div>
+                            <div class="field-error d-none" id="photo-client-error"></div>
                         </div>
                     </div>
                     {% if form.foto_3x4.errors %}
-                        <div class="field-error">
-                            <i class="bi bi-exclamation-circle"></i>{{ form.foto_3x4.errors.0 }}
-                        </div>
+                        <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.foto_3x4.errors.0 }}</div>
                     {% endif %}
                 </div>
 
-                <!-- ── Nome Completo ── -->
                 <div class="col-md-6">
                     <label class="form-label" for="{{ form.nome_completo.id_for_label }}">
                         {{ form.nome_completo.label }}<span class="required-mark">*</span>
@@ -89,7 +78,6 @@
                     {% endif %}
                 </div>
 
-                {# ── Matrícula ── #}
                 <div class="col-md-3">
                     <label class="form-label" for="{{ form.matricula.id_for_label }}">
                         {{ form.matricula.label }}<span class="required-mark">*</span>
@@ -100,44 +88,32 @@
                     {% endif %}
                 </div>
 
-                {# ── Data Nascimento ── #}
                 <div class="col-md-3">
-                    <label class="form-label" for="{{ form.data_nascimento.id_for_label }}">
-                        {{ form.data_nascimento.label }}
-                    </label>
+                    <label class="form-label" for="{{ form.data_nascimento.id_for_label }}">{{ form.data_nascimento.label }}</label>
                     {% render_field form.data_nascimento class="form-control" type="date" %}
                     {% if form.data_nascimento.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.data_nascimento.errors.0 }}</div>
                     {% endif %}
                 </div>
 
-                <!-- ── Sexo ──-->
                 <div class="col-md-3">
-                    <label class="form-label" for="{{ form.sexo.id_for_label }}">
-                        {{ form.sexo.label }}
-                    </label>
+                    <label class="form-label" for="{{ form.sexo.id_for_label }}">{{ form.sexo.label }}</label>
                     {% render_field form.sexo class="form-select" %}
                     {% if form.sexo.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.sexo.errors.0 }}</div>
                     {% endif %}
                 </div>
 
-                <!-- ── Email ── -->
                 <div class="col-md-5">
-                    <label class="form-label" for="{{ form.email_pessoal.id_for_label }}">
-                        {{ form.email_pessoal.label }}
-                    </label>
+                    <label class="form-label" for="{{ form.email_pessoal.id_for_label }}">{{ form.email_pessoal.label }}</label>
                     {% render_field form.email_pessoal class="form-control" placeholder="email@exemplo.com" %}
                     {% if form.email_pessoal.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.email_pessoal.errors.0 }}</div>
                     {% endif %}
                 </div>
 
-                <!-- ── Telefone ── -->
                 <div class="col-md-4">
-                    <label class="form-label" for="{{ form.telefone.id_for_label }}">
-                        {{ form.telefone.label }}
-                    </label>
+                    <label class="form-label" for="{{ form.telefone.id_for_label }}">{{ form.telefone.label }}</label>
                     {% render_field form.telefone class="form-control" placeholder="(00) 00000-0000" %}
                     {% if form.telefone.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.telefone.errors.0 }}</div>
@@ -146,9 +122,7 @@
             </div>
 
             <!-- SEÇÃO 2: VÍNCULO COM O SISTEMA -->
-            <div class="form-section-title">
-                <i class="bi bi-link-45deg"></i> Vínculo com o Sistema
-            </div>
+            <div class="form-section-title"><i class="bi bi-link-45deg"></i> Vínculo com o Sistema</div>
 
             <div class="row g-3">
                 <div class="col-md-12">
@@ -157,9 +131,7 @@
                     </label>
                     {% render_field form.usuario class="form-select" %}
                     {% if form.usuario.help_text %}
-                        <div class="form-text">
-                            <i class="bi bi-info-circle me-1"></i>{{ form.usuario.help_text }}
-                        </div>
+                        <div class="form-text"><i class="bi bi-info-circle me-1"></i>{{ form.usuario.help_text }}</div>
                     {% endif %}
                     {% if form.usuario.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.usuario.errors.0 }}</div>
@@ -167,13 +139,10 @@
                 </div>
             </div>
 
-            <!--  SEÇÃO 3: DADOS PROFISSIONAIS-->
-            <div class="form-section-title">
-                <i class="bi bi-briefcase"></i> Dados Profissionais
-            </div>
+            <!-- SEÇÃO 3: DADOS PROFISSIONAIS -->
+            <div class="form-section-title"><i class="bi bi-briefcase"></i> Dados Profissionais</div>
 
             <div class="row g-3">
-                <!-- ── Departamento ── -->
                 <div class="col-md-4">
                     <label class="form-label" for="{{ form.departamento.id_for_label }}">
                         {{ form.departamento.label }}<span class="required-mark">*</span>
@@ -184,7 +153,6 @@
                     {% endif %}
                 </div>
 
-                <!-- ── Cargo ── -->
                 <div class="col-md-4">
                     <label class="form-label" for="{{ form.cargo.id_for_label }}">
                         {{ form.cargo.label }}<span class="required-mark">*</span>
@@ -195,67 +163,52 @@
                     {% endif %}
                 </div>
 
-                <!-- ── Função SST ── -->
                 <div class="col-md-4">
-                    <label class="form-label" for="{{ form.funcao.id_for_label }}">
-                        {{ form.funcao.label }}
-                    </label>
+                    <label class="form-label" for="{{ form.funcao.id_for_label }}">{{ form.funcao.label }}</label>
                     {% render_field form.funcao class="form-select" %}
                     {% if form.funcao.help_text %}
-                        <div class="form-text">
-                            <i class="bi bi-shield-check me-1"></i>{{ form.funcao.help_text }}
-                        </div>
+                        <div class="form-text"><i class="bi bi-shield-check me-1"></i>{{ form.funcao.help_text }}</div>
                     {% endif %}
                     {% if form.funcao.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.funcao.errors.0 }}</div>
                     {% endif %}
                 </div>
 
-                <!-- ── Cliente/Contrato ── -->
                 <div class="col-md-6">
-                    <label class="form-label" for="{{ form.cliente.id_for_label }}">
-                        {{ form.cliente.label }}
-                    </label>
+                    <label class="form-label" for="{{ form.cliente.id_for_label }}">{{ form.cliente.label }}</label>
                     {% render_field form.cliente class="form-select" %}
                     {% if form.cliente.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.cliente.errors.0 }}</div>
                     {% endif %}
                 </div>
 
-                <!-- ── Salário ── -->
-                {% if pode_ver_salario %} 
-                    <div class="col-md-6">
-                        <label class="form-label" for="{{ form.salario.id_for_label }}">
-                            {{ form.salario.label }}
-                        </label>
-                        <div class="input-group">
-                            <span class="input-group-text">R$</span>
-                            {% render_field form.salario class="form-control" placeholder="0,00" %}
-                        </div>
-                        {% if form.salario.errors %}
-                            <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.salario.errors.0 }}</div>
-                        {% endif %}
+                {# Renderiza se o campo existir no form (o form remove para quem não pode ver) #}
+                {% if form.salario %}
+                <div class="col-md-6">
+                    <label class="form-label" for="{{ form.salario.id_for_label }}">{{ form.salario.label }}</label>
+                    <div class="input-group">
+                        <span class="input-group-text">R$</span>
+                        {% render_field form.salario class="form-control" placeholder="0,00" %}
                     </div>
+                    {% if form.salario.errors %}
+                        <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.salario.errors.0 }}</div>
+                    {% endif %}
+                </div>
                 {% endif %}
             </div>
+
             <!-- SEÇÃO 4: ADMISSÃO E STATUS -->
-            <div class="form-section-title">
-                <i class="bi bi-calendar-check"></i> Admissão e Status
-            </div>
+            <div class="form-section-title"><i class="bi bi-calendar-check"></i> Admissão e Status</div>
 
             <div class="row g-3">
-                <!-- ── Status ── -->
                 <div class="col-md-4">
-                    <label class="form-label" for="{{ form.status.id_for_label }}">
-                        {{ form.status.label }}
-                    </label>
+                    <label class="form-label" for="id_status">{{ form.status.label }}</label>
                     {% render_field form.status class="form-select" id="id_status" %}
                     {% if form.status.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.status.errors.0 }}</div>
                     {% endif %}
                 </div>
 
-                <!-- ── Data Admissão ── -->
                 <div class="col-md-4">
                     <label class="form-label" for="{{ form.data_admissao.id_for_label }}">
                         {{ form.data_admissao.label }}<span class="required-mark">*</span>
@@ -266,11 +219,8 @@
                     {% endif %}
                 </div>
 
-                <!-- ── Data Demissão ── -->
                 <div class="col-md-4">
-                    <label class="form-label" for="{{ form.data_demissao.id_for_label }}">
-                        {{ form.data_demissao.label }}
-                    </label>
+                    <label class="form-label" for="id_data_demissao">{{ form.data_demissao.label }}</label>
                     {% render_field form.data_demissao class="form-control" type="date" id="id_data_demissao" %}
                     {% if form.data_demissao.errors %}
                         <div class="field-error"><i class="bi bi-exclamation-circle"></i>{{ form.data_demissao.errors.0 }}</div>
@@ -278,11 +228,8 @@
                 </div>
             </div>
 
-            <!--RODAPÉ DO FORM -->
             <div class="form-footer">
-                <small class="text-muted">
-                    <span class="required-mark">*</span> Campos obrigatórios
-                </small>
+                <small class="text-muted"><span class="required-mark">*</span> Campos obrigatórios</small>
                 <div class="d-flex gap-2">
                     <a href="{% url 'departamento_pessoal:lista_funcionarios' %}" class="btn btn-outline-secondary">
                         <i class="bi bi-arrow-left me-1"></i>Cancelar
@@ -298,55 +245,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
-(function () {
-    'use strict';
-
-    // ─── Preview da foto ao selecionar arquivo ─────────────────
-    const fotoInput = document.getElementById('foto-input');
-    const preview   = document.getElementById('photo-preview');
-
-    if (fotoInput && preview) {
-        fotoInput.addEventListener('change', function (e) {
-            const file = e.target.files[0];
-            if (!file) return;
-
-            if (!file.type.startsWith('image/')) {
-                alert('Por favor, selecione um arquivo de imagem válido.');
-                this.value = '';
-                return;
-            }
-
-            const reader = new FileReader();
-            reader.onload = function (evt) {
-                preview.innerHTML = `<img src="${evt.target.result}" alt="Preview">`;
-            };
-            reader.readAsDataURL(file);
-        });
-    }
-
-    // ─── Habilita/desabilita data de demissão conforme status ──
-    const statusSelect = document.getElementById('id_status');
-    const dataDemissao = document.getElementById('id_data_demissao');
-
-    function toggleDataDemissao() {
-        if (!statusSelect || !dataDemissao) return;
-        const status = (statusSelect.value || '').toLowerCase();
-        const isAtivo = status === 'ativo' || status === 'a';
-
-        if (isAtivo) {
-            dataDemissao.disabled = true;
-            dataDemissao.value = '';
-        } else {
-            dataDemissao.disabled = false;
-        }
-    }
-
-    if (statusSelect) {
-        statusSelect.addEventListener('change', toggleDataDemissao);
-        toggleDataDemissao(); // estado inicial
-    }
-})();
-</script>
+<script src="{% static 'departamento_pessoal/js/funcionario_form.js' %}" defer></script>
 {% endblock %}
+
 

@@ -5,6 +5,7 @@ from .views import (
     # Painel
     DocumentoAnexoRemoverView,
     DocumentoAnexoView,
+    FuncionarioFotoRemoverView,
     FuncionarioFotoView,
     PainelDPView,
     # Funcionários
@@ -45,6 +46,10 @@ urlpatterns = [
 
     path('funcionarios/<int:pk>/transferir/', TransferirContratoView.as_view(), name='transferir_contrato'),
     path('funcionarios/<int:pk>/foto/', FuncionarioFotoView.as_view(), name='funcionario_foto'),
+    path('funcionarios/<int:pk>/foto/', FuncionarioFotoView.as_view(), name='funcionario_foto'),
+    path('funcionarios/<int:pk>/foto/remover/', FuncionarioFotoRemoverView.as_view(),
+        name='funcionario_foto_remover'),
+
 
     # ─────────────────────────────────────────────────────
     # CRUD — Departamentos

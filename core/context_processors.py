@@ -22,3 +22,20 @@ def filial_context(request):
             'active_filial': active_filial,
         }
     return {}
+
+# core/context_processors.py
+def funcionario_atual(request):
+    user = getattr(request, 'user', None)
+    if not user or not user.is_authenticated:
+        return {'funcionario_atual': None}
+
+    from departamento_pessoal.models import Funcionario
+    func = (
+        Funcionario._base_manager
+        .filter(usuario_id=user.pk)
+        .only('pk', 'foto_3x4', 'nome_completo')
+        .first()
+    )
+
+    return {'funcionario_atual': func}
+

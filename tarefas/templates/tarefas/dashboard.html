@@ -1,6 +1,6 @@
 {# templates/tarefas/dashboard.html #}
 {% extends "tarefas/base_tarefas.html" %}
-
+{% load l10n %}
 {% block title %}Dashboard{% endblock %}
 
 {% block tarefas_content %}
@@ -118,14 +118,13 @@
                         <div class="ranking-item">
                             <span class="ranking-pos ranking-pos--{{ forloop.counter }}">{{ forloop.counter }}</span>
 
-                            {% if u.foto_url %}
-                                <img src="{{ u.foto_url }}" alt="{{ u.username }}" loading="lazy" class="dash-avatar dash-avatar-img dash-avatar-lg">
+                            {% if u.funcionario %}
+                                {% include "departamento_pessoal/_avatar.html" with func=u.funcionario size=40 extra_class="dash-avatar dash-avatar-lg" %}
                             {% else %}
                                 <span class="dash-avatar dash-avatar-fallback dash-avatar-lg">{{ u.username|slice:":1"|upper }}</span>
                             {% endif %}
-
                             <div class="ranking-info">
-                                <div class="ranking-name">{{ u.username }}</div>
+                                <div class="ranking-name">{{ u.funcionario.nome_completo|default:u.username }}</div>
                                 <div class="ranking-meta">{{ u.tarefas_ativas }} ativa{{ u.tarefas_ativas|pluralize }}</div>
                                 {% if u.tarefas_concluidas_titulos %}
                                     <div class="ranking-meta ranking-tasks" title="{{ u.tarefas_concluidas_titulos|join:', ' }}">
@@ -194,9 +193,8 @@
 
                         {% if tarefa.responsavel %}
                             {% with nome=tarefa.responsavel.get_full_name|default:tarefa.responsavel.username funcionario=tarefa.responsavel.funcionario %}
-                                {% if funcionario and funcionario.foto_3x4 %}
-                                    <img src="{% url 'departamento_pessoal:funcionario_foto' func.pk %}" alt="{{ nome }}" loading="lazy"
-                                         class="dash-avatar dash-avatar-img" title="{{ nome }}">
+                                {% if funcionario %}
+                                    {% include "departamento_pessoal/_avatar.html" with func=funcionario size=28 extra_class="dash-avatar" %}
                                 {% else %}
                                     <span class="dash-avatar dash-avatar-fallback" title="{{ nome }}">{{ nome|slice:":1"|upper }}</span>
                                 {% endif %}
@@ -204,7 +202,6 @@
                         {% else %}
                             <span class="dash-avatar dash-avatar-empty" title="Sem responsável"><i class="bi bi-person"></i></span>
                         {% endif %}
-
                         <div class="recent-task-info">
                             <div class="recent-task-title">
                                 <a href="{% url 'tarefas:tarefa_detail' tarefa.pk %}">{{ tarefa.titulo }}</a>
@@ -244,23 +241,27 @@
                             {% for u in usuarios_performance %}
                                 <tr>
                                     <td>
-                                        <div class="d-flex align-items-center gap-2">
-                                            {% if u.foto_url %}
-                                                <img src="{{ u.foto_url }}" alt="{{ u.username }}" loading="lazy" class="dash-avatar dash-avatar-img">
-                                            {% else %}
-                                                <span class="dash-avatar dash-avatar-fallback">{{ u.username|slice:":1"|upper }}</span>
-                                            {% endif %}
-                                            <span>{{ u.username }}</span>
-                                        </div>
+                                    <div class="d-flex align-items-center gap-2">
+                                        {% if u.funcionario %}
+                                            {% include "departamento_pessoal/_avatar.html" with func=u.funcionario size=28 extra_class="dash-avatar" %}
+                                        {% else %}
+                                            <span class="dash-avatar dash-avatar-fallback">{{ u.username|slice:":1"|upper }}</span>
+                                        {% endif %}
+                                        <span>{{ u.username }}</span>
+                                    </div>
                                     </td>
                                     <td class="text-center fw-semibold">{{ u.tarefas_ativas }}</td>
                                     <td class="text-center fw-semibold dash-text-success">{{ u.tarefas_concluidas_30d }}</td>
                                     <td class="text-center">
                                         <div class="d-flex align-items-center justify-content-center gap-2">
-                                            <div class="progress dash-progress">
-                                                <div class="progress-bar bg-primary" style="width: {{ u.produtividade }}%"></div>
-                                            </div>
-                                            <small class="dash-muted">{{ u.produtividade }}%</small>
+                                        <div class="progress dash-progress">
+                                            <div class="progress-bar bg-primary"
+                                                role="progressbar"
+                                                style="width: {{ u.produtividade|unlocalize }}%"
+                                                aria-valuenow="{{ u.produtividade|unlocalize }}"
+                                                aria-valuemin="0" aria-valuemax="100"></div>
+                                        </div>
+                                        <small class="dash-muted">{{ u.produtividade }}%</small>
                                         </div>
                                     </td>
                                 </tr>
