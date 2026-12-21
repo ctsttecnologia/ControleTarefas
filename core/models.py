@@ -11,7 +11,24 @@ from django.contrib.contenttypes.models import ContentType
 from datetime import timedelta
 from django.conf import settings
 from documentos.storage import PrivateMediaStorage
+from PIL import Image
+import io
 
+MAX_ASSINATURA_PX = 3000
+
+
+def _verificar_imagem(raw):
+    """Garante imagem íntegra e com dimensões razoáveis (anti decompression bomb)."""
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            w, h = img.size
+            if w * h > MAX_ASSINATURA_PX ** 2:
+                raise ValidationError("Imagem de assinatura grande demais.")
+            img.verify()
+    except ValidationError:
+        raise
+    except Exception:
+        raise ValidationError("Imagem de assinatura inválida.")
 
 class BaseModel(models.Model):
     """
@@ -51,6 +68,10 @@ def validar_assinatura_base64(assinatura_base64, max_bytes=2 * 1024 * 1024):
     return raw, ext
 
 class AssinavelMixin(models.Model):
+    # Caminho até a filial, usado pelo GerarLinkAssinaturaView.
+    # None = sem filial: só o superusuário pode gerar o link.
+    FILIAL_LOOKUP = 'filial'
+
     assinatura_imagem = models.ImageField(
         upload_to=caminho_assinatura, storage=PrivateMediaStorage(),
         null=True, blank=True,
@@ -63,6 +84,9 @@ class AssinavelMixin(models.Model):
 
     def gerar_token_assinatura(self, usuario=None, horas_validade=48):
         return TokenAssinaturaRemota.gerar(self, usuario=usuario, horas_validade=horas_validade)
+
+    def revogar_tokens_assinatura(self):
+        TokenAssinaturaRemota.revogar(self)
 
     def get_link_assinatura(self, token_obj, request=None):
         from django.urls import reverse
@@ -90,32 +114,33 @@ class AssinavelMixin(models.Model):
             raise ValidationError("Nenhuma assinatura foi enviada. Por favor, assine antes de confirmar.")
 
         if imagem_upload:
-            self._validar_upload(imagem_upload)
-            self.assinatura_imagem = imagem_upload
+            self.assinatura_imagem = self._validar_upload(imagem_upload)
         else:
             self.assinatura_imagem = self._base64_para_arquivo(assinatura_base64)
 
         self.data_assinatura = timezone.now()
         self.ip_assinatura = ip
-        self.save()
-
+        self.save(update_fields=['assinatura_imagem', 'data_assinatura', 'ip_assinatura'])
 
     @staticmethod
     def _validar_upload(imagem_upload, max_mb=2):
         from core.magic_utils import get_mime_type
-        if imagem_upload.size > max_mb * 1024 * 1024:          # barato primeiro
+        if imagem_upload.size > max_mb * 1024 * 1024:
             raise ValidationError(f"Arquivo maior que {max_mb}MB.")
-        mime = get_mime_type(imagem_upload)                    # MIME real
-        imagem_upload.seek(0)
-        if mime not in ('image/png', 'image/jpeg'):
+        raw = imagem_upload.read()
+        ext = {'image/png': 'png', 'image/jpeg': 'jpg'}.get(get_mime_type(raw))
+        if not ext:
             raise ValidationError("Formato inválido. Envie apenas PNG ou JPEG.")
+        _verificar_imagem(raw)
+        return ContentFile(raw, name=f"assinatura.{ext}")
 
     @staticmethod
     def _base64_para_arquivo(assinatura_base64):
         raw, ext = validar_assinatura_base64(assinatura_base64)
-        return ContentFile(raw, name=f"assinatura.{ext}")      # o nome final vem de caminho_assinatura
+        _verificar_imagem(raw)
+        return ContentFile(raw, name=f"assinatura.{ext}")
 
-        
+
 def default_expira_em():
     return timezone.now() + timedelta(days=7)
 
@@ -135,25 +160,39 @@ class TokenAssinaturaRemota(models.Model):
     revogado_em = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        indexes = [models.Index(fields=['token'])]
+        indexes = [models.Index(fields=['content_type', 'object_id'])]  # o unique já indexa o token
 
     @property
-    def valido(self):
+    def valido(self):  # ÚNICA definição
         return (self.usado_em is None and self.revogado_em is None
                 and self.expira_em >= timezone.now())
 
     @classmethod
+    def revogar(cls, instancia):
+        ct = ContentType.objects.get_for_model(instancia)
+        cls.objects.filter(content_type=ct, object_id=instancia.pk,
+                           usado_em__isnull=True, revogado_em__isnull=True
+                           ).update(revogado_em=timezone.now())
+
+    @classmethod
+    def ativo_para(cls, instancia):
+        """Último token válido do objeto, ou None."""
+        ct = ContentType.objects.get_for_model(instancia)
+        t = (cls.objects.filter(content_type=ct, object_id=instancia.pk,
+                                usado_em__isnull=True, revogado_em__isnull=True,
+                                expira_em__gte=timezone.now())
+             .order_by('-criado_em').first())
+        return t
+
+    @classmethod
     def gerar(cls, instancia, usuario=None, horas_validade=48):
+        cls.revogar(instancia)
         return cls.objects.create(
             content_type=ContentType.objects.get_for_model(instancia),
             object_id=instancia.pk,
             expira_em=timezone.now() + timedelta(hours=horas_validade),
             criado_por=usuario,
         )
-
-    @property
-    def valido(self):
-        return self.usado_em is None and self.expira_em >= timezone.now()
 
     def marcar_utilizado(self, ip=None):
         self.usado_em = timezone.now()

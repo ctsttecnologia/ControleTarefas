@@ -18,6 +18,8 @@ backup_*.json
 private_media/
 private_tmp/
 
+scripts/
+
 # Build Android / Gradle
 android/.gradle/
 android/build/
@@ -72,3 +74,4 @@ private_media
 .vscode/
 vendor/
 
+debug_*.html

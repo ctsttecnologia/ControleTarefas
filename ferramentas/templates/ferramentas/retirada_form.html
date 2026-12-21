@@ -47,12 +47,12 @@
 
                     <fieldset class="mb-3">
                         <legend class="form-label fw-bold fs-6">Como será assinado?</legend>
-                        <div class="btn-group w-100" role="group">
-                            <input type="radio" class="btn-check" name="modo_assinatura" id="modo_local" value="local" checked>
-                            <label class="btn btn-outline-primary" for="modo_local"><i class="bi bi-pen me-1"></i>Assinar agora</label>
-                            <input type="radio" class="btn-check" name="modo_assinatura" id="modo_remoto" value="remoto">
-                            <label class="btn btn-outline-primary" for="modo_remoto"><i class="bi bi-link-45deg me-1"></i>Enviar link remoto</label>
-                        </div>
+                            <div class="btn-group mb-3" role="group">
+                            <input type="radio" class="btn-check" name="modo_assinatura" id="modoLocal" value="local" checked>
+                            <label class="btn btn-outline-primary" for="modoLocal"><i class="bi bi-pen"></i> Assinar aqui</label>
+                            <input type="radio" class="btn-check" name="modo_assinatura" id="modoRemoto" value="remoto">
+                            <label class="btn btn-outline-warning" for="modoRemoto"><i class="bi bi-link-45deg"></i> Link remoto</label>
+                            </div>
                     </fieldset>
 
                     <div class="mb-3" id="bloco-assinatura-local">
@@ -83,13 +83,14 @@
 {% block ferramentas_extra_js %}
 {% include 'ferramentas/partials/signature_pad_js.html' %}
 {% include 'ferramentas/partials/_submit_once.html' %}
+
 <script>
 document.querySelectorAll('input[name="modo_assinatura"]').forEach(r => r.addEventListener('change', () => {
     const local = r.value === 'local';
     document.getElementById('bloco-assinatura-local').hidden = !local;
     document.getElementById('aviso-remoto').hidden = local;
-    if (local && window.signaturePadResize) window.signaturePadResize();
-    if (!local && window.signaturePad) window.signaturePad.clear();
+    if (local) window.signaturePadResize?.();
+    else window.signaturePad?.clear();
 }));
 </script>
 

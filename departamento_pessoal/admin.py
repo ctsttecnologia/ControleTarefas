@@ -160,7 +160,7 @@ class FuncionarioAdmin(AdminFilialScopedMixin, ChangeFilialAdminMixin, admin.Mod
             'fields': ('salario',)
         }),
     )
-    readonly_fields = ('idade', 'filial')
+    readonly_fields = ('filial',)
 
     def save_model(self, request, obj, form, change):
         """Repassa usuário, data e motivo para o registro de alocação no model."""

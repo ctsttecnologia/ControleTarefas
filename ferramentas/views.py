@@ -4,7 +4,6 @@ import base64
 import logging
 from io import BytesIO
 import json
-from plotly import data
 import requests
 from django.contrib.contenttypes.models import ContentType
 import zipfile
@@ -34,8 +33,6 @@ from core.mixins import (
 )
 from core.models import TokenAssinaturaRemota
 from django.conf import settings
-from usuario.models import Filial
-from departamento_pessoal.models import Funcionario 
 from .forms import (
     DevolucaoForm, FerramentaForm, MovimentacaoForm, 
     UploadFileForm, MalaFerramentasForm, TermoResponsabilidadeForm
@@ -54,9 +51,11 @@ from django.views import View
 from django.views.generic import DetailView, ListView
 from django.db import IntegrityError, transaction
 from .tasks import gerar_qrcodes_task
-from datetime import date
 from django.core.exceptions import ValidationError
 from django.http import Http404
+from core.utils import get_filial_ativa, client_ip
+from .pdf import render_termo_pdf
+
 
 
 
@@ -162,11 +161,8 @@ class DashboardView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixi
             'status_malas': m_stats,
             'status_total': self._totais(f_stats, m_stats, movimentacoes_qs, atividades_qs),
             'acoes_rapidas': self._acoes_permitidas(),
-            'pode_gerar_qr': self.request.user.has_perm('ferramentas.change_ferramenta', 'ferramentas.gerar_qrcode_ferramenta'),
-
-
-
-
+            'pode_gerar_qr': self.request.user.has_perms(
+                            ['ferramentas.change_ferramenta', 'ferramentas.gerar_qrcode_ferramenta']),
             # Gráficos
             'ferramentas_chart_data': {
                 'labels': ['Disponível', 'Em Uso', 'Em Manutenção'],
@@ -598,11 +594,13 @@ class InativarFerramentaView(AcaoFerramentaBaseView):
 #    ao mesmo tempo e caiam juntos na constraint do banco)
 # =============================================================================
 
-def _client_ip(request):
-    """IP real atrás de proxy (nginx). Só confie no X-Forwarded-For se o proxy for seu."""
-    xff = request.META.get('HTTP_X_FORWARDED_FOR')
-    return xff.split(',')[0].strip() if xff else request.META.get('REMOTE_ADDR')
-
+def _processar_assinatura(ass, remota, assinatura_base64, request):
+    """Remoto: token do core (TokenAssinaturaRemota). Local: salva a imagem."""
+    if remota:
+        token = ass.gerar_token_assinatura(usuario=request.user)
+        return ass.get_link_assinatura(token, request)
+    ass.salvar_assinatura(assinatura_base64=assinatura_base64, ip=client_ip(request))
+    return None
 
 class MovimentacaoCreateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin,
                              ItemRetrievalMixin, AtividadeLogMixin, CreateView):
@@ -634,9 +632,8 @@ class MovimentacaoCreateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialS
         return 'ferramenta' if self.ferramenta else 'mala'
 
     def _assinatura_remota(self, form):
-        if 'assinatura_remota' in form.cleaned_data:
-            return bool(form.cleaned_data['assinatura_remota'])
-        return self.request.POST.get('modo_assinatura') == 'remoto'
+        return (bool(form.cleaned_data.get('assinatura_remota'))
+                or self.request.POST.get('modo_assinatura') == 'remoto')
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -652,53 +649,38 @@ class MovimentacaoCreateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialS
     @transaction.atomic
     def form_valid(self, form):
         cd = form.cleaned_data
-        remota = self._assinatura_remota(form)
+        remota = self._assinatura_remota(form) 
+        funcionario = cd['funcionario']
 
-        # MySQL não tem UniqueConstraint condicional: trava a linha do item até o commit
         item = self.item.__class__.objects.select_for_update().get(pk=self.item.pk)
 
-        # dentro do form_valid, logo após a checagem de retirada ativa:
-        funcionario = cd['funcionario']
-        usuario = funcionario.usuario or self.request.user  # funcionário sem login → quem registrou
-
-        funcionario = Funcionario.objects.filter(usuario=usuario).first()
-        if not funcionario:
-            form.add_error('retirado_por', f"{usuario} não possui cadastro de funcionário vinculado.")
+        if not funcionario.esta_ativo:
+            form.add_error('funcionario', f"{funcionario} não está ativo.")
             return self.form_invalid(form)
 
         if Movimentacao.objects.filter(**{self.campo_item: item},
-                                       data_devolucao__isnull=True).exists():
+                                    data_devolucao__isnull=True).exists():
             form.add_error(None, "Este item já possui uma retirada ativa. Atualize a página e tente novamente.")
             return self.form_invalid(form)
 
-        if not remota and not cd.get('assinatura_base64'):
-            form.add_error(None, "A assinatura do responsável é obrigatória.")
-            return self.form_invalid(form)
-
+        link = None
         try:
-            with transaction.atomic():  # savepoint
+            with transaction.atomic():
                 mov = form.save(commit=False)
                 setattr(mov, self.campo_item, item)
                 mov.filial = item.filial
-                mov.registrado_por = self.request.user   # quem operou o sistema
-                mov.funcionario = cd['funcionario']  # quem retirou
-                mov.retirado_por = cd['funcionario'].usuario or self.request.user
-
+                mov.registrado_por = self.request.user
+                mov.funcionario = funcionario
+                mov.retirado_por = funcionario.usuario or self.request.user
                 mov.save()
 
                 item.status = item.Status.EM_USO
                 item.save(update_fields=['status'])
 
-                if remota:
-                    TokenAssinaturaRemota.gerar(
-                        movimentacao=mov, tipo=AssinaturaMovimentacao.Tipo.RETIRADA,
-                    )
-                else:
-                    ass = AssinaturaMovimentacao.objects.create(
-                        movimentacao=mov, tipo=AssinaturaMovimentacao.Tipo.RETIRADA,
-                    )
-                    ass.salvar_assinatura(assinatura_base64=cd['assinatura_base64'],
-                                          ip=_client_ip(self.request))
+                ass = AssinaturaMovimentacao.objects.create(
+                    movimentacao=mov, tipo=AssinaturaMovimentacao.Tipo.RETIRADA,
+                )
+                link = _processar_assinatura(ass, remota, cd.get('assinatura_base64'), self.request)
         except IntegrityError:
             form.add_error(None, "Este item acabou de ser retirado por outro usuário. Tente novamente.")
             return self.form_invalid(form)
@@ -707,14 +689,16 @@ class MovimentacaoCreateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialS
             return self.form_invalid(form)
 
         self.object = mov
+
         self._log_atividade(
             tipo=Atividade.TipoAtividade.RETIRADA,
-            descricao=f"Retirada para {mov.funcionario}, registrada por {self.request.user}.",
+            descricao=f"Retirada para {funcionario}, registrada por {self.request.user}.",
             ferramenta=self.ferramenta, mala=self.mala,
         )
-        msg = " Link de assinatura gerado." if remota else ""
+        msg = f" Link de assinatura: {link}" if link else ""
         messages.success(self.request, f"Retirada de '{item.nome}' registrada.{msg}")
         return redirect(item.get_absolute_url())
+
 
 class DevolucaoUpdateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin,
                           AtividadeLogMixin, UpdateView):
@@ -747,43 +731,58 @@ class DevolucaoUpdateView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScop
         context['item'] = self.object.ferramenta or self.object.mala
         return context
 
+
     @transaction.atomic
     def form_valid(self, form):
-        # Trava a movimentação: impede duas devoluções simultâneas
-        if not Movimentacao.objects.select_for_update().filter(
-            pk=self.object.pk, data_devolucao__isnull=True
-        ).exists():
-            messages.warning(self.request, "Esta movimentação já foi devolvida.")
+        cd = form.cleaned_data
+
+        # Trava a movimentação para impedir duas devoluções ao mesmo tempo
+        mov_atual = (Movimentacao.objects.select_for_update()
+                     .filter(pk=self.object.pk, data_devolucao__isnull=True)
+                     .first())
+        if mov_atual is None:
             item = self.object.ferramenta or self.object.mala
+            messages.warning(self.request, "Esta movimentação já foi devolvida.")
             return redirect(item.get_absolute_url())
 
-        mov = form.save(commit=False)
-        mov.data_devolucao = timezone.now()
-        mov.recebido_por = self.request.user
-        mov.save()
+        item_ref = mov_atual.ferramenta or mov_atual.mala
+        item = item_ref.__class__.objects.select_for_update().get(pk=item_ref.pk)
 
+        link = None
         try:
-            ass, _ = AssinaturaMovimentacao.objects.get_or_create(
-                movimentacao=mov, tipo=AssinaturaMovimentacao.Tipo.DEVOLUCAO,
-            )
-            ass.salvar_assinatura(assinatura_base64=form.cleaned_data['assinatura_base64'],
-                                  ip=_client_ip(self.request))
+            with transaction.atomic():  # savepoint: em caso de erro, desfaz só este bloco
+                mov = form.save(commit=False)
+                mov.data_devolucao = timezone.now()
+                mov.recebido_por = self.request.user
+                mov.save()
+
+                item.status = item.Status.DISPONIVEL
+                item.save(update_fields=['status'])
+
+                ass, _ = AssinaturaMovimentacao.objects.get_or_create(
+                    movimentacao=mov, tipo=AssinaturaMovimentacao.Tipo.DEVOLUCAO,
+                )
+                link = _processar_assinatura(
+                    ass, cd['assinatura_remota'], cd.get('assinatura_base64'), self.request
+                )
         except ValidationError as e:
-            transaction.set_rollback(True)
+            self.object.data_devolucao = None  # limpa o valor que ficou na memória
             form.add_error(None, e.messages)
             return self.form_invalid(form)
 
-        item = mov.ferramenta or mov.mala
-        item.status = item.Status.DISPONIVEL
-        item.save(update_fields=['status'])
+        self.object = mov
 
         self._log_atividade(
             tipo=Atividade.TipoAtividade.DEVOLUCAO,
             descricao=f"Devolvido, recebido por {self.request.user}.",
             ferramenta=mov.ferramenta, mala=mov.mala,
         )
-        messages.success(self.request, "Devolução registrada com sucesso.")
+
+        msg = f" Link de assinatura: {link}" if link else ""
+        messages.success(self.request, f"Devolução registrada.{msg}")
         return redirect(item.get_absolute_url())
+
+
 
 # =============================================================================
 # IMPORTAÇÃO E UTILITÁRIOS
@@ -912,37 +911,50 @@ class ImportarFerramentasView(LoginRequiredMixin, AppPermissionMixin, FormView):
     permission_required = 'ferramentas.importar_ferramenta'
 
     def form_valid(self, form):
-        file = form.cleaned_data['file']
-        active_filial_id = self.request.session.get('active_filial_id')
-
-        if not active_filial_id:
+        from core.utils import get_filial_ativa
+        filial = get_filial_ativa(self.request.user, self.request)
+        if filial is None:
             messages.error(self.request, "Selecione uma filial ativa antes de importar.")
             return self.form_invalid(form)
-
         try:
-            result = self._processar_planilha(file, active_filial_id)
-        except Exception as e:
-            messages.error(self.request, f"Erro inesperado ao processar o arquivo: {e}")
+            result = self._processar_planilha(form.cleaned_data['file'], filial)
+        except Exception:
+            logger.exception("Falha na importação de ferramentas")
+            messages.error(self.request, "Arquivo inválido ou corrompido.")
             return self.form_invalid(form)
-
         if result['erros']:
-            for erro in result['erros']:
-                messages.error(self.request, erro)
+            for e in result['erros'][:50]:
+                messages.error(self.request, e)
             return self.form_invalid(form)
-
         with transaction.atomic():
-            Ferramenta.objects.bulk_create(result['ferramentas'])
+            for f in result['ferramentas']:
+                f.save()                       # gera QR (bulk_create não chama save)
+        messages.success(self.request, f"{len(result['ferramentas'])} ferramentas importadas.")
+        return redirect(self.success_url)
 
-        messages.success(self.request, f"{len(result['ferramentas'])} ferramentas importadas com sucesso!")
-        return super().form_valid(form)
+    def _resolver_filial(self, nome, filial_ativa, linha, erros):
+        if nome and str(nome).strip().lower() != filial_ativa.nome.lower():
+            erros.append(f"Linha {linha}: só é permitido importar para '{filial_ativa.nome}'.")
+            return None
+        return filial_ativa
+
+    def _resolver_mala(self, nome, filial, linha, erros):
+        if nome and filial:
+            try:
+                return MalaFerramentas.objects.get(nome__iexact=str(nome).strip(), filial=filial)
+            except MalaFerramentas.DoesNotExist:
+                erros.append(f"Linha {linha}: Mala '{nome}' não encontrada na filial '{filial.nome}'.")
+                return None
+        return None
+
 
     def _processar_planilha(self, file, active_filial_id):
         """Processa planilha e retorna dict com ferramentas e erros."""
-        wb = openpyxl.load_workbook(file)
+        wb = openpyxl.load_workbook(file, read_only=True, data_only=True)
         ws = wb.active
         ferramentas, erros = [], []
         codigos_processados = set()
-
+    
         for i, row in enumerate(ws.iter_rows(min_row=2, max_col=14, values_only=True), start=2):
             if all(cell is None for cell in row):
                 continue
@@ -974,7 +986,7 @@ class ImportarFerramentasView(LoginRequiredMixin, AppPermissionMixin, FormView):
                 continue
 
             # Verifica duplicidade no banco
-            if Ferramenta.objects.filter(codigo_identificacao=codigo).exists():
+            if Ferramenta._base_manager.filter(codigo_identificacao__iexact=codigo).exists():
                 erros.append(f"Linha {i}: Código '{codigo}' já existe no sistema.")
                 continue
 
@@ -1001,30 +1013,13 @@ class ImportarFerramentasView(LoginRequiredMixin, AppPermissionMixin, FormView):
                 numero_laudo_tecnico=laudo or None,
                 quantidade=quantidade or 0,
                 mala=mala_obj,
-                filial=filial_obj or Filial.objects.get(pk=active_filial_id),
+                filial=filial_obj,
                 observacoes=observacoes or None,
             ))
             codigos_processados.add(codigo)
 
         return {'ferramentas': ferramentas, 'erros': erros}
 
-    def _resolver_filial(self, nome, default_id, linha, erros):
-        if nome:
-            try:
-                return Filial.objects.get(nome__iexact=str(nome).strip())
-            except Filial.DoesNotExist:
-                erros.append(f"Linha {linha}: Filial '{nome}' não encontrada.")
-                return None
-        return Filial.objects.get(pk=default_id)
-
-    def _resolver_mala(self, nome, filial, linha, erros):
-        if nome and filial:
-            try:
-                return MalaFerramentas.objects.get(nome__iexact=str(nome).strip(), filial=filial)
-            except MalaFerramentas.DoesNotExist:
-                erros.append(f"Linha {linha}: Mala '{nome}' não encontrada na filial '{filial.nome}'.")
-                return None
-        return None
 
 
 # ============================================================
@@ -1083,12 +1078,13 @@ class GerarQRCodesView(LoginRequiredMixin, AppPermissionMixin, SSTPermissionMixi
 
     def post(self, request, *args, **kwargs):
         forcar = request.POST.get('forcar') == '1'
-        gerar_qrcodes_task.delay(forcar=forcar)
-        messages.success(
-            request,
-            "Geração de QR Codes iniciada em segundo plano"
-            + (" (recriando todos)." if forcar else " (apenas os pendentes)."),
-        )
+        filial = get_filial_ativa(request.user, request)
+        if filial is None and not request.user.is_superuser:
+            messages.error(request, "Selecione uma filial.")
+            return redirect('ferramentas:ferramenta_list')
+        gerar_qrcodes_task.delay(forcar=forcar, filial_id=getattr(filial, 'pk', None))
+  
+        messages.error(request, "Erro ao gerar QR Code. Contate o suporte.")
         return redirect('ferramentas:ferramenta_list')
 
 class GerarQRCodeItemView(LoginRequiredMixin, AppPermissionMixin, ItemRetrievalMixin, View):
@@ -1153,6 +1149,15 @@ class TermoListView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixi
         context['query'] = self.request.GET.get('q', '')
         return context
 
+# helper -------------------
+def _token_valido(obj):
+    ct = ContentType.objects.get_for_model(obj)
+    for t in (TokenAssinaturaRemota.objects
+              .filter(content_type=ct, object_id=obj.pk, usado_em__isnull=True)
+              .order_by('-pk')):
+        if t.valido:
+            return t
+    return None
 
 class TermoDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin, DetailView):
     app_label_required = _APP
@@ -1176,16 +1181,10 @@ class TermoDetailView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMi
 
         # ✅ Busca token remoto pendente e válido (mesma lógica do EnviarLinkAssinaturaView)
         link_assinatura = None
-        ct = ContentType.objects.get_for_model(TermoDeResponsabilidade)
-        if termo.pode_ser_assinado():
-            token_obj = TokenAssinaturaRemota.objects.filter(
-                content_type=ct,
-                object_id=termo.pk,
-                usado_em__isnull=True,
-            ).first()
-            if token_obj and token_obj.valido:
+        if termo.pode_ser_assinado() and self.request.user.has_perm('ferramentas.enviar_link_assinatura'):
+            token_obj = _token_valido(termo)
+            if token_obj:
                 link_assinatura = termo.get_link_assinatura(token_obj, self.request)
-
         context['link_assinatura'] = link_assinatura
         return context
 
@@ -1212,7 +1211,7 @@ class CriarTermoResponsabilidadeView(LoginRequiredMixin, AppPermissionMixin, Vie
                 'patrimonio': f.patrimonio or '',
             }
             for f in ferramentas_qs
-}
+        }
         return context
 
     def get_success_url(self):
@@ -1221,118 +1220,114 @@ class CriarTermoResponsabilidadeView(LoginRequiredMixin, AppPermissionMixin, Vie
             kwargs={'pk': self.termo_criado.pk}
         )
 
-    @transaction.atomic
+    def _parse_itens(self, raw):
+        """Retorna {pk: {'quantidade': int, 'unidade': str}} ou lança ValidationError."""
+        try:
+            dados = json.loads(raw or '[]')
+            if not isinstance(dados, list) or len(dados) > 200:
+                raise ValueError
+        except (json.JSONDecodeError, ValueError):
+            raise ValidationError("Itens inválidos.")
+
+        itens = {}
+        for d in dados:
+            try:
+                pk = int(d['pk'])
+                qtd = int(d.get('quantidade', 1))
+            except (KeyError, TypeError, ValueError):
+                raise ValidationError("Item com dados inválidos.")
+            unidade = str(d.get('unidade', 'UN')).strip().upper()
+            if not 1 <= qtd <= 999:
+                raise ValidationError("Quantidade deve estar entre 1 e 999.")
+            if unidade not in TermoDeResponsabilidade.UNIDADES:
+                raise ValidationError(f"Unidade inválida: {unidade}.")
+            itens[pk] = {'quantidade': qtd, 'unidade': unidade}
+        if not itens:
+            raise ValidationError("Nenhum item selecionado.")
+        return itens
+
     def form_valid(self, form):
-        modo_assinatura = self.request.POST.get('modo_assinatura', 'local')
-        assinatura_base64 = self.request.POST.get('assinatura_base64')
-        
-        if modo_assinatura == 'local' and not assinatura_base64:
+        modo = self.request.POST.get('modo_assinatura', 'local')
+        if modo not in ('local', 'remoto'):
+            modo = 'local'
+        assinatura_b64 = self.request.POST.get('assinatura_base64')
+        if modo == 'local' and not assinatura_b64:
             form.add_error(None, "É obrigatório que o responsável assine o termo.")
             return self.form_invalid(form)
 
-        try:
-            itens_json = json.loads(self.request.POST.get('itens_termo_json', '[]'))
-            if not itens_json:
-                messages.error(self.request, "Nenhum item selecionado para o termo.")
-                return self.form_invalid(form)
-        except json.JSONDecodeError:
-            messages.error(self.request, "Erro ao processar itens. Tente novamente.")
+        filial = get_filial_ativa(self.request.user, self.request)
+        if filial is None:
+            form.add_error(None, "Selecione uma filial ativa.")
             return self.form_invalid(form)
 
-        termo = form.save(commit=False)
-        termo.movimentado_por = self.request.user
-        termo.filial = self.request.user.filial_ativa
-        termo.save()  # precisa de PK antes de gerar token/assinatura
-
-        if modo_assinatura == 'local':
-            try:
-                termo.salvar_assinatura(
-                    assinatura_base64=assinatura_base64,
-                    ip=self.request.META.get('REMOTE_ADDR'),
-                )
-                
-            except ValidationError as e:
-                messages.error(self.request, str(e))
-                termo.delete()  # rollback manual do objeto já salvo
-                return self.form_invalid(form)
-        else:
-            # Gera token via sistema GLOBAL do core (48h de validade)
-            TokenAssinaturaRemota.objects.create(
-                content_type=ContentType.objects.get_for_model(termo),
-                object_id=termo.pk,
-                criado_por=self.request.user,
-            )
-
-        data_devolucao = timezone.now() + timedelta(days=7)
-        hoje = timezone.now().date()
-
-        for item_data in itens_json:
-                item_pk = item_data.get('pk')
-                if not item_pk:
-                    continue
-
-                ferramenta_obj, mala_obj, item_obj = None, None, None
-
-                if termo.tipo_uso == TermoDeResponsabilidade.TipoUso.FERRAMENTAL:
-                    ferramenta_obj = get_object_or_404(
-                        Ferramenta.objects.for_request(self.request), pk=item_pk
-                    )
-                    item_obj = ferramenta_obj
-                elif termo.tipo_uso == TermoDeResponsabilidade.TipoUso.MALA:
-                    mala_obj = get_object_or_404(
-                        MalaFerramentas.objects.for_request(self.request), pk=item_pk
-                    )
-                    item_obj = mala_obj
-
-                if not item_obj or item_obj.status != 'disponivel':
-                    messages.error(self.request, f"'{item_obj}' não está mais disponível.")
-                    return self.form_invalid(form)
-
-                ItemTermo.objects.create(
-                    termo=termo,
-                    ferramenta=ferramenta_obj,
-                    mala=mala_obj,
-                    quantidade=item_data['quantidade'],
-                    unidade=item_data['unidade'],
-                    item=item_data['item'],
-                    # ✅ NOVO — replica fielmente as colunas "Data" e "Separado" do PDF
-                    data_separacao=hoje,
-                    separado_por=termo.separado_por,
-                )
-
-                Movimentacao.objects.create(
-                    termo_responsabilidade=termo,
-                    ferramenta=ferramenta_obj,
-                    mala=mala_obj,
-                    retirado_por=termo.movimentado_por,
-                    data_devolucao_prevista=data_devolucao,
-                    condicoes_retirada=f"Retirada via Termo #{termo.pk}",
-                    filial=termo.filial,
-                )
-
-                item_obj.status = 'em_uso'
-                item_obj.save(update_fields=['status'])
-
-                Atividade.objects.create(
-                    ferramenta=ferramenta_obj,
-                    mala=mala_obj,
-                    tipo_atividade=Atividade.TipoAtividade.RETIRADA,
-                    descricao=f"Retirada por {termo.responsavel} via Termo #{termo.pk}.",
-                    usuario=self.request.user,
-                    filial=termo.filial,
-                )
-
-        if modo_assinatura == 'remoto':
-            messages.success(self.request, f"Termo #{termo.pk} criado. Envie o link de assinatura para o responsável.")
-        else:
-            messages.success(self.request, f"Termo #{termo.pk} criado com sucesso.")
+        try:
+            itens = self._parse_itens(self.request.POST.get('itens_termo_json'))
+            with transaction.atomic():
+                termo = self._criar_termo(form, filial, itens, modo, assinatura_b64)
+        except ValidationError as e:
+            form.add_error(None, e.messages)
+            return self.form_invalid(form)
 
         self.termo_criado = termo
-        return super().form_valid(form)
+        messages.success(self.request, f"Termo #{termo.pk} criado." +
+                        (" Envie o link de assinatura." if modo == 'remoto' else ""))
+        return redirect(self.get_success_url())
+
+    def _criar_termo(self, form, filial, pks, modo, assinatura_b64):
+        termo = form.save(commit=False)
+        termo.movimentado_por = self.request.user
+        termo.filial = filial
+        termo.save()
+
+        is_mala = termo.tipo_uso == TermoDeResponsabilidade.TipoUso.MALA
+        Model = MalaFerramentas if is_mala else Ferramenta
+        itens = list(Model.objects.for_request(self.request)
+                    .select_for_update().filter(pk__in=pks, filial=filial))
+
+        if len(itens) != len(pks):
+            raise ValidationError("Algum item não pertence à sua filial ou não existe.")
+        indisponiveis = [str(i) for i in itens if i.status != Model.Status.DISPONIVEL]
+        if indisponiveis:
+            raise ValidationError(f"Indisponíveis: {', '.join(indisponiveis)}")
+
+        hoje, prevista = timezone.localdate(), timezone.now() + timedelta(days=7)
+        funcionario = termo.responsavel
+        for obj in itens:
+            kw = {'mala': obj} if is_mala else {'ferramenta': obj}
+            info = itens[obj.pk]
+            ItemTermo.objects.create(
+                termo=termo, quantidade=info['quantidade'], unidade=info['unidade'],
+                item=str(obj),  # descrição vem sempre do banco
+                data_separacao=hoje, separado_por=termo.separado_por, **kw,
+            )
+            mov = Movimentacao(
+                termo_responsabilidade=termo, funcionario=funcionario,
+                retirado_por=funcionario.usuario or self.request.user,
+                registrado_por=self.request.user,
+                data_devolucao_prevista=prevista,
+                condicoes_retirada=f"Retirada via Termo #{termo.pk}",
+                filial=filial, **kw,
+            )
+            mov.save()
+            obj.status = Model.Status.EM_USO
+            obj.save(update_fields=['status'])
+            Atividade.objects.create(
+                tipo_atividade=Atividade.TipoAtividade.RETIRADA, usuario=self.request.user,
+                descricao=f"Retirada por {funcionario} via Termo #{termo.pk}.",
+                filial=filial, **kw,
+            )
+
+        if modo == 'local':
+            termo.salvar_assinatura(assinatura_base64=assinatura_b64, ip=client_ip(self.request))
+        else:
+            termo.gerar_token_assinatura(usuario=self.request.user, horas_validade=48)
+        return termo
+
 
 class EnviarLinkAssinaturaView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScopedMixin, View):
     app_label_required = _APP
     permission_required = 'ferramentas.enviar_link_assinatura'
+    
 
     def post(self, request, pk, *args, **kwargs):
         termo = get_object_or_404(TermoDeResponsabilidade.objects.for_request(request), pk=pk)
@@ -1343,11 +1338,8 @@ class EnviarLinkAssinaturaView(LoginRequiredMixin, AppPermissionMixin, ViewFilia
 
         # Gera (ou reaproveita) token válido
         ct = ContentType.objects.get_for_model(TermoDeResponsabilidade) 
-        token_obj = TokenAssinaturaRemota.objects.filter(
-            content_type=ct,
-            object_id=termo.pk,
-            usado_em__isnull=True,
-        ).first()
+        token_obj = _token_valido(termo) or termo.gerar_token_assinatura(
+            usuario=request.user, horas_validade=48)
 
         if not token_obj or not token_obj.valido:
             token_obj = termo.gerar_token_assinatura(usuario=request.user, horas_validade=48)
@@ -1356,7 +1348,9 @@ class EnviarLinkAssinaturaView(LoginRequiredMixin, AppPermissionMixin, ViewFilia
         canal = request.POST.get('canal')
 
         if canal == 'email':
-            email_destino = request.POST.get('email', '').strip() or getattr(termo.responsavel, 'email', None)
+            email_destino = (request.POST.get('email', '').strip()
+                 or termo.responsavel.email_pessoal
+                 or getattr(termo.responsavel.usuario, 'email', None))
             if not email_destino:
                 messages.error(request, "Informe um e-mail válido para envio.")
                 return redirect('ferramentas:termo_detail', pk=termo.pk)
@@ -1377,7 +1371,7 @@ class EnviarLinkAssinaturaView(LoginRequiredMixin, AppPermissionMixin, ViewFilia
                 )
                 messages.success(request, f"Link enviado por e-mail para {email_destino}.")
             except Exception as e:
-                logger.error("Erro ao enviar e-mail do termo %s: %s", termo.pk, e)
+                logger.info("Link termo #%s enviado por %s para %s", termo.pk, request.user, email_destino)
                 messages.error(request, "Erro ao enviar e-mail. Verifique as configurações de SMTP.")
 
             return redirect('ferramentas:termo_detail', pk=termo.pk)
@@ -1417,16 +1411,23 @@ class ReverterTermoView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScoped
 
         movs_ativas = termo.movimentacoes_geradas.filter(data_devolucao__isnull=True)
 
-        for mov in movs_ativas:
+        for mov in termo.movimentacoes_geradas.select_for_update().filter(data_devolucao__isnull=True):
             item = mov.ferramenta or mov.mala
-            if item and item.status != Ferramenta.Status.EM_MANUTENCAO:
-                item.status = 'disponivel'
-                item.save(update_fields=['status'])
-
+            if item:
+                item = type(item).objects.select_for_update().get(pk=item.pk)
+                if getattr(item.Status, 'EM_MANUTENCAO', None) != item.status:
+                    item.status = item.Status.DISPONIVEL
+                    item.save(update_fields=['status'])
             mov.data_devolucao = timezone.now()
             mov.recebido_por = request.user
             mov.condicoes_devolucao = f"Estorno automático do Termo #{termo.pk}."
             mov.save()
+            Atividade.objects.create(
+                ferramenta=mov.ferramenta, mala=mov.mala, filial=termo.filial,
+                tipo_atividade=Atividade.TipoAtividade.DEVOLUCAO, usuario=request.user,
+                descricao=f"Estorno do Termo #{termo.pk}.",
+            )
+
 
         # Atualiza status do termo
         termo.status = TermoDeResponsabilidade.StatusTermo.ESTORNADO
@@ -1438,6 +1439,7 @@ class ReverterTermoView(LoginRequiredMixin, AppPermissionMixin, ViewFilialScoped
             usuario=request.user,
             filial=termo.filial,
         )
+        termo.revogar_tokens_assinatura()
 
         messages.success(request, f"Termo #{termo.pk} estornado. Itens devolvidos.")
         return redirect('ferramentas:termo_detail', pk=termo.pk)
@@ -1448,31 +1450,23 @@ class DownloadTermoPDFView(LoginRequiredMixin, AppPermissionMixin, ViewFilialSco
 
     def get(self, request, *args, **kwargs):
         termo = get_object_or_404(
-            TermoDeResponsabilidade.objects.for_request(request),
-            pk=self.kwargs['pk']
+            TermoDeResponsabilidade.objects.for_request(request)
+            .select_related('responsavel').prefetch_related('itens'),
+            pk=self.kwargs['pk'],
         )
+        pdf_bytes = render_termo_pdf(termo, request)
 
-        html_string = render_to_string(
-            'ferramentas/termo_pdf_template.html',
-            {
-                'termo': termo,
-                'logo_base64': get_logo_base64(),
-                'assinatura_base64': self._get_assinatura_base64(termo),
-            },
-            request=request,
-        )
+        # Persiste uma única vez, só a versão final assinada (auditoria)
+        if termo.data_assinatura and not termo.pdf_arquivo:
+            try:
+                termo.salvar_pdf(pdf_bytes)
+            except Exception:
+                logger.warning("Falha ao persistir PDF do termo #%s", termo.pk)
 
-        pdf_bytes = self._gerar_pdf(html_string, request)
-
-        # 🆕 Persiste no Cloudinary para auditoria/histórico (não bloqueia o download)
-        try:
-            termo.salvar_pdf(pdf_bytes)
-        except Exception as e:
-            logger.warning("Falha ao persistir PDF do termo #%s no Cloudinary: %s", termo.pk, e)
-
-        response = HttpResponse(pdf_bytes, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="termo_{termo.pk}.pdf"'
-        return response
+        resp = HttpResponse(pdf_bytes, content_type='application/pdf')
+        resp['Content-Disposition'] = f'attachment; filename="termo_{termo.pk}.pdf"'
+        resp['Cache-Control'] = 'no-store'
+        return resp
 
     def _get_assinatura_base64(self, termo):
         """Converte a imagem de assinatura para base64 (compatível com storage local ou Cloudinary)."""
@@ -1528,34 +1522,34 @@ class DownloadTermoPDFView(LoginRequiredMixin, AppPermissionMixin, ViewFilialSco
 class DownloadTermosLoteView(LoginRequiredMixin, AppPermissionMixin, View):
     app_label_required = _APP
     permission_required = 'ferramentas.download_termo_pdf'
+    MAX_LOTE = 50
 
     def post(self, request, *args, **kwargs):
-        termos_ids = request.POST.getlist('termo_ids')
-        if not termos_ids:
+        try:
+            ids = [int(i) for i in request.POST.getlist('termo_ids')][:self.MAX_LOTE]
+        except ValueError:
+            ids = []
+        if not ids:
             messages.warning(request, "Nenhum termo selecionado.")
             return redirect('ferramentas:termo_list')
 
-        qs = TermoDeResponsabilidade.objects.for_request(request).filter(pk__in=termos_ids)
-        logo_base64 = get_logo_base64()  # ✅ calcula uma vez, fora do loop
+        qs = (TermoDeResponsabilidade.objects.for_request(request)
+              .filter(pk__in=ids).select_related('responsavel').prefetch_related('itens'))
+        logo = get_logo_base64()
 
-        zip_buffer = BytesIO()
-        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
             for termo in qs:
-                html = render_to_string(
-                    'ferramentas/termo_pdf_template.html',
-                    {
-                        'termo': termo,
-                        'logo_base64': logo_base64,  # ✅ ADICIONADO
-                    },
-                    request=request,
-                )
-                pdf_bytes = self._gerar_pdf(html, request)
-                zf.writestr(f'termo_{termo.pk}.pdf', pdf_bytes)
+                try:
+                    zf.writestr(f'termo_{termo.pk}.pdf', render_termo_pdf(termo, request, logo))
+                except Exception:
+                    logger.exception("Falha no PDF do termo #%s (lote)", termo.pk)
 
-        zip_buffer.seek(0)
-        response = HttpResponse(zip_buffer, content_type='application/zip')
-        response['Content-Disposition'] = 'attachment; filename="termos_responsabilidade.zip"'
-        return response
+        buf.seek(0)
+        resp = HttpResponse(buf, content_type='application/zip')
+        resp['Content-Disposition'] = 'attachment; filename="termos_responsabilidade.zip"'
+        resp['Cache-Control'] = 'no-store'
+        return resp
 
     def _gerar_pdf(self, html_string, request):
         """Reutiliza a mesma lógica com fallback do DownloadTermoPDFView."""

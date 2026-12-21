@@ -880,7 +880,6 @@ class SolicitacaoFilialGuardMixin:
             LoginRequiredMixin, AppPermissionMixin,
             SolicitacaoFilialGuardMixin, View,
         ):
-            ...
     """
 
     redirect_url_name = 'suprimentos:solicitacao_list'

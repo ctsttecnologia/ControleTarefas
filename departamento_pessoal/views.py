@@ -50,7 +50,7 @@ from weasyprint import HTML
 from core.decorators import app_permission_required
 from core.mixins import (
     AppPermissionMixin, FilialCreateMixin, FuncionarioRequiredMixin,
-    ViewFilialScopedMixin, escopo_filial, get_object_filial,
+    ViewFilialScopedMixin, PermissionRequiredMixin, escopo_filial, get_object_filial,
 )
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -66,6 +66,8 @@ from .models import (
 )
 from .services.contratos import trocar_contrato
 from .services.importacao_massa import gerar_planilha_modelo, processar_planilha
+from django.contrib.auth.views import redirect_to_login
+
 
 audit = logging.getLogger('lgpd.auditoria')
 logger = logging.getLogger(__name__)
@@ -438,10 +440,10 @@ class UploadFuncionariosView(DPBaseMixin, RequerVisaoFilialMixin, View):
                 raise ImportacaoError('Cliente não encontrado nesta filial.', 'nome_cliente')
 
         status = get('status').upper()
-        if status not in dict(Funcionario.STATUS_CHOICES):
+        if status not in Funcionario.Status.values:
             raise ImportacaoError(
-                f"Inválido. Opções: {', '.join(dict(Funcionario.STATUS_CHOICES))}", 'status')
-
+                f"Inválido. Opções: {', '.join(Funcionario.Status.values)}",
+        )
         sexo = get('sexo').upper() or None
         if sexo and sexo not in dict(Funcionario.SEXO_CHOICES):
             raise ImportacaoError(
@@ -506,7 +508,7 @@ def baixar_modelo_funcionarios(request):
                     ws.cell(row=r, column=col).style = 'text_style'
             ws.column_dimensions[cell.column_letter].width = len(titulo) + 5
 
-        for choices, ref in ((Funcionario.STATUS_CHOICES, 'H2:H1048576'),
+        for choices, ref in ((Funcionario.Status.choices, 'H2:H1048576'),
                              (Funcionario.SEXO_CHOICES, 'I2:I1048576')):
             dv = DataValidation(type='list', allow_blank=True,
                                 formula1=f'"{",".join(c[0] for c in choices)}"')
@@ -1064,7 +1066,7 @@ class PainelDPView(DPBaseMixin, RequerVisaoFilialMixin, TemplateView):
         ctx['depto_labels'] = [d['nome'] for d in por_depto]
         ctx['depto_data'] = [d['total'] for d in por_depto]
 
-        status_map = dict(Funcionario.STATUS_CHOICES)
+        status_map = dict(Funcionario.Status.choices)
         por_status = func_qs.values('status').annotate(total=Count('id')).order_by('status')
         ctx['status_labels'] = [str(status_map.get(s['status'], s['status'])) for s in por_status]
         ctx['status_data'] = [s['total'] for s in por_status]
@@ -1396,14 +1398,24 @@ def _redirect_next(request, fallback):
 
 @method_decorator(never_cache, name='dispatch')
 @method_decorator(ratelimit(key='user', rate='600/h', block=True), name='dispatch')
-class FuncionarioFotoView(LoginRequiredMixin, View):
+class FuncionarioFotoView(LoginRequiredMixin, PermissionRequiredMixin, View):
     """
     Avatar: qualquer usuário logado vê fotos de funcionários ATIVOS
     da filial ativa (core.mixins.escopo_filial). Entrega só a imagem.
     """
+    permission_required = ''
     raise_exception = True  # 403 em vez de redirect (é uma <img>)
     http_method_names = ['get', 'head']
 
+    def handle_no_permission(self):
+        if not self.request.user.is_authenticated:
+            return redirect_to_login(
+                self.request.get_full_path(),
+                self.get_login_url(),
+                self.get_redirect_field_name(),
+            )
+        raise PermissionDenied
+    
     def get(self, request, pk, *args, **kwargs):
         base = (Funcionario._base_manager
                 .filter(pk=pk)

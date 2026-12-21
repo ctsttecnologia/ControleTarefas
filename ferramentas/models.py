@@ -2,10 +2,7 @@
 # ferramentas/models.py
 from decimal import Decimal
 
-from django.core.exceptions import ValidationError
-from core.models import AssinavelMixin, TokenAssinaturaRemota
-import departamento_pessoal
-from suprimentos.models import PedidoCompra
+from core.models import AssinavelMixin
 #from suprimentos.PedidoCompra import PedidoCompra
 from usuario.models import Filial
 import qrcode
@@ -561,11 +558,13 @@ class Movimentacao(models.Model):
 # =============================================================================
 class TermoDeResponsabilidade(AssinavelMixin, models.Model):
     """Documento formal de responsabilidade sobre ferramentas/malas."""
-
+    
+    FILIAL_LOOKUP = 'filial'
+    UNIDADES = ('UN', 'PC', 'JG', 'KIT', 'CX', 'M')
     class TipoUso(models.TextChoices):
         FERRAMENTAL = 'FER', 'Ferramental'
         MALA = 'MAL', 'Mala'
-
+        
     class StatusTermo(models.TextChoices):
         ATIVO = 'ativo', 'Ativo'
         DEVOLVIDO = 'devolvido', 'Devolvido'
@@ -617,6 +616,17 @@ class TermoDeResponsabilidade(AssinavelMixin, models.Model):
 
     def __str__(self):
         return f"Termo #{self.pk} - {self.get_tipo_uso_display()} — {self.responsavel}"
+
+    def pode_ser_assinado(self):
+        return self.data_assinatura is None and self.status == self.StatusTermo.ATIVO
+
+    def dados_publicos_assinatura(self):
+        return {
+            'titulo': f"Termo de Responsabilidade #{self.pk}",
+            'responsavel': self.responsavel.nome_completo,
+            'data_emissao': self.data_emissao.strftime('%d/%m/%Y'),
+            'itens': [f"{i.quantidade} {i.unidade} — {i.item}" for i in self.itens.all()],
+        }
 
     def salvar_pdf(self, pdf_bytes):
         """Salva/atualiza o PDF gerado no Cloudinary."""
@@ -690,6 +700,8 @@ class AssinaturaMovimentacao(AssinavelMixin):
     Reaproveita 100% da lógica de validação/segurança do core.
     """
 
+    ILIAL_LOOKUP = 'movimentacao__filial'
+
     class Tipo(models.TextChoices):
         RETIRADA = 'retirada', 'Retirada'
         DEVOLUCAO = 'devolucao', 'Devolução'
@@ -714,3 +726,8 @@ class AssinaturaMovimentacao(AssinavelMixin):
         return f"Assinatura ({self.get_tipo_display()}) - Mov #{self.movimentacao_id}"
 
     
+    def pode_ser_assinado(self):
+        return self.data_assinatura is None
+
+    def dados_publicos_assinatura(self):
+        m = self.movimentacao

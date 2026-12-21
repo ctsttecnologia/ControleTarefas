@@ -1,5 +1,5 @@
 ﻿{% extends 'ferramentas/ferramentas_base.html' %}
-{% load secure_url %}
+{% load static secure_url %}
 
 {% block ferramentas_page_title %}{{ ferramenta.nome }}{% endblock %}
 
@@ -255,7 +255,8 @@
 {% endblock %}
 
 {% block ferramentas_extra_js %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="{% static 'core/js/assinatura_remota.js' %}"></script>
+<script src="{% static 'vendor/chartjs/chart.umd.min.js' %}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const canvas = document.getElementById('usageChart');

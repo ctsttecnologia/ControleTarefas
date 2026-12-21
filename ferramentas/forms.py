@@ -128,21 +128,17 @@ class MalaFerramentasForm(forms.ModelForm):
     @transaction.atomic
     def save(self, commit=True):
         mala = super().save(commit=True)
-        ferramentas_selecionadas = set(self.cleaned_data['itens'])
-        ferramentas_atuais = set(mala.itens.all())
+        ids = list(self.cleaned_data['itens'].values_list('pk', flat=True))
 
-        for f in ferramentas_atuais - ferramentas_selecionadas:
-            f.mala = None
-            f.save(update_fields=['mala'])
-
-        for f in ferramentas_selecionadas - ferramentas_atuais:
-            f.mala = mala
-            f.save(update_fields=['mala'])
-
-        mala.quantidade = len(ferramentas_selecionadas)
-        mala.save(update_fields=['quantidade'])
+        # Remove da mala as ferramentas que foram desmarcadas
+        Ferramenta.objects.filter(mala=mala).exclude(pk__in=ids).update(mala=None)
+        # Vincula à mala as ferramentas marcadas
+        if ids:
+            Ferramenta.objects.filter(pk__in=ids).update(mala=mala)
 
         return mala
+
+
 
 
 # =============================================================================
@@ -212,6 +208,9 @@ class MovimentacaoForm(AssinaturaFormMixin, forms.ModelForm):
 
 
 class DevolucaoForm(AssinaturaFormMixin, forms.ModelForm):
+    """Devolução. Aceita assinatura local ou remota."""
+    permite_remoto = True
+
     class Meta:
         model = Movimentacao
         fields = ['condicoes_devolucao']
@@ -221,6 +220,7 @@ class DevolucaoForm(AssinaturaFormMixin, forms.ModelForm):
                 'placeholder': 'Descreva como o item foi devolvido. Aponte qualquer dano ou problema.',
             }),
         }
+
 
 # =============================================================================
 # FORMULÁRIOS UTILITÁRIOS (reforçado — ver seção de segurança anterior)

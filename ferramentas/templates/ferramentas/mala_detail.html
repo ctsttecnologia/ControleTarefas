@@ -1,7 +1,12 @@
 ﻿
 <!-- ferramentas/mala_detail.html -->
 {% extends 'ferramentas/ferramentas_base.html' %}
-{% load secure_url %}
+{% load static secure_url %}
+...
+{% block ferramentas_extra_js %}
+<script src="{% static 'core/js/assinatura_remota.js' %}"></script>
+{% endblock %}
+
 
 {% block ferramentas_page_title %}{{ mala.nome }}{% endblock %}
 

@@ -3,6 +3,9 @@
 import os
 import sys
 
+os.environ.setdefault("G_MESSAGES_DEBUG", "")
+os.environ.setdefault("G_DEBUG", "")
+
 
 def main():
     """Run administrative tasks."""

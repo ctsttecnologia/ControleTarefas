@@ -10,15 +10,14 @@ Arquitetura de Filial:
 """
 
 from datetime import date
-from django.db.models import Q
+
 from django.utils import timezone
 from django.conf import settings
 from django.db import models
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
-
-from core.managers import FilialManager
+from core.managers import FilialManager, FilialQuerySet
 from core.upload import make_upload_path
 from core.validators import SecureFileValidator, SecureImageValidator
 from usuario.models import Filial
@@ -27,9 +26,16 @@ import hmac, hashlib, re
 from core.storage import PrivateMediaStorage
 from django_cryptography.fields import encrypt
 from simple_history.models import HistoricalRecords
-
+from django.core.exceptions import ValidationError
 from django.conf import settings
 
+
+
+SEXO_CHOICES = [
+    ("M", _("Masculino")),
+    ("F", _("Feminino")),
+    ("O", _("Outro")),
+]
 
 def hash_documento(valor):
     """HMAC-SHA256 do número normalizado (só letras e dígitos, em maiúsculas)."""
@@ -143,23 +149,21 @@ class Cargo(models.Model):
 # FUNCIONÁRIO
 # ═════════════════════════════════════════════════════════════════════════════
 
+class FuncionarioQuerySet(FilialQuerySet):
+    def ativos(self):
+        return self.filter(status=Funcionario.Status.ATIVO, data_demissao__isnull=True)
+
 class Funcionario(models.Model):
     """
     Modelo central que representa um colaborador da empresa, unindo
     dados pessoais, de contato e de contratação.
     """
 
-    STATUS_CHOICES = [
-        ("ATIVO", _("Ativo")),
-        ("INATIVO", _("Inativo")),
-        ("FERIAS", _("Férias")),
-        ("AFASTADO", _("Afastado")),
-    ]
-    SEXO_CHOICES = [
-        ("M", _("Masculino")),
-        ("F", _("Feminino")),
-        ("O", _("Outro")),
-    ]
+    class Status(models.TextChoices):
+        ATIVO = "ATIVO", _("Ativo")
+        INATIVO = "INATIVO", _("Inativo")
+        FERIAS = "FERIAS", _("Férias")
+        AFASTADO = "AFASTADO", _("Afastado")
 
     # ── Relacionamentos ──────────────────────────────────────────────────────
     usuario = models.OneToOneField(
@@ -212,41 +216,16 @@ class Funcionario(models.Model):
     # ── Informações Pessoais ─────────────────────────────────────────────────
     nome_completo = models.CharField(_("Nome Completo"), max_length=255)
     data_nascimento = models.DateField(_("Data de Nascimento"), null=True, blank=True)
-    sexo = models.CharField(
-        _("Sexo"),
-        max_length=1,
-        choices=SEXO_CHOICES,
-        null=True,
-        blank=True,
-    )
-    email_pessoal = models.EmailField(
-        _("Email Pessoal"),
-        unique=True,
-        null=True,
-        blank=True,
-    )
-    telefone = models.CharField(
-        _("Telefone de Contato"),
-        max_length=20,
-        blank=True,
-    )
+    sexo = models.CharField(_("Sexo"), max_length=1, choices=SEXO_CHOICES, null=True, blank=True)
+    email_pessoal = models.EmailField(_("Email Pessoal"), unique=True, null=True, blank=True)
+    telefone = models.CharField(_("Telefone de Contato"), max_length=20, blank=True)
 
     # ── Informações de Contratação ───────────────────────────────────────────
     matricula = models.CharField(_("Matrícula"), max_length=20, unique=True)
     data_admissao = models.DateField(_("Data de Admissão"))
     data_demissao = models.DateField(_("Data de Demissão"), null=True, blank=True)
-    salario = models.DecimalField(
-        _("Salário Base"),
-        max_digits=10,
-        decimal_places=2,
-        default=0.00,
-    )
-    status = models.CharField(
-        _("Status"),
-        max_length=10,
-        choices=STATUS_CHOICES,
-        default="ATIVO",
-    )
+    salario = models.DecimalField(_("Salário Base"), max_digits=10, decimal_places=2, default=0.00)
+    status = models.CharField(_("Status"), max_length=10, choices=Status.choices, default=Status.ATIVO)
 
     # ── Upload — Foto 3x4 ───────────────────────────────────────────────────
     foto_3x4 = models.ImageField(
@@ -259,16 +238,14 @@ class Funcionario(models.Model):
         help_text=_("Imagem JPG, PNG ou WebP (máx. 4 MB)."),
     )
 
-    history = HistoricalRecords(
-        excluded_fields=[],  # nada excluído
-        cascade_delete_history=True,
-    )
+    history = HistoricalRecords(excluded_fields=[], cascade_delete_history=True)
 
     # ── Metadados ────────────────────────────────────────────────────────────
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
 
-    objects = FilialManager()
+    # ── Managers ─────────────────────────────────────────────────────────────
+    objects = FilialManager.from_queryset(FuncionarioQuerySet)()
 
     class Meta:
         verbose_name = _("Funcionário")
@@ -281,18 +258,16 @@ class Funcionario(models.Model):
             ("view_botoes", "Pode ver botões"),
             ("exportar_funcionario", "Pode exportar dados de funcionários"),
             ("view_all_funcionario", "Pode ver todos os funcionários da filial"),
-            ('view_detalhe_funcionario', 'Pode ver detalhes do funcionário'),
+            ("view_detalhe_funcionario", "Pode ver detalhes do funcionário"),
         ]
 
     def __str__(self):
         return self.nome_completo
 
-
     def get_absolute_url(self):
         return reverse("departamento_pessoal:detalhe_funcionario", kwargs={"pk": self.pk})
 
     # ── Ciclo de vida ────────────────────────────────────────────────────────
-
     def save(self, *args, **kwargs):
         """Sanitiza a foto e cria a alocação inicial. Trocas de contrato: services.contratos."""
         from django.db import transaction
@@ -312,8 +287,9 @@ class Funcionario(models.Model):
         if self.foto_3x4:
             sanitize_image(self.foto_3x4.path)
 
-
     def _registrar_alocacao(self, is_new):
+        from django.db import transaction
+
         data = getattr(self, "_data_alocacao", None) or (
             self.data_admissao if is_new else timezone.localdate()
         )
@@ -321,20 +297,20 @@ class Funcionario(models.Model):
         if usuario is not None and not usuario.is_authenticated:
             usuario = None
 
-        # Encerra a alocação em aberto
-        self.alocacoes.filter(data_fim__isnull=True).update(data_fim=data)
+        with transaction.atomic():
+            # Trava a linha; usa _base_manager para não depender do filtro de filial
+            Funcionario._base_manager.select_for_update().filter(pk=self.pk).first()
+            self.alocacoes.filter(data_fim__isnull=True).update(data_fim=data)
 
-        # Abre a nova (se houver cliente; se ficou sem cliente, apenas encerra)
-        if self.cliente_id:
-            AlocacaoContrato.objects.create(
-                funcionario=self,
-                cliente_id=self.cliente_id,
-                cliente_nome=str(self.cliente),
-                data_inicio=data,
-                registrado_por=usuario,
-                observacao=getattr(self, "_obs_alocacao", "")[:255],
-            )
-
+            if self.cliente_id:
+                AlocacaoContrato.objects.create(
+                    funcionario=self,
+                    cliente_id=self.cliente_id,
+                    cliente_nome=str(self.cliente),
+                    data_inicio=data,
+                    registrado_por=usuario,
+                    observacao=(getattr(self, "_obs_alocacao", "") or "")[:255],
+                )
 
     def delete(self, *args, **kwargs):
         """Remove arquivo físico ao excluir o registro."""
@@ -344,6 +320,9 @@ class Funcionario(models.Model):
         super().delete(*args, **kwargs)
 
     # ── Properties ───────────────────────────────────────────────────────────
+    @property
+    def esta_ativo(self):
+        return self.status == self.Status.ATIVO and self.data_demissao is None
 
     @property
     def idade(self):
@@ -365,6 +344,7 @@ class Funcionario(models.Model):
         except Documento.DoesNotExist:
             return "N/A"
 
+
 class AlocacaoContrato(models.Model):
     """Histórico de clientes/contratos onde o funcionário prestou serviço."""
 
@@ -385,6 +365,15 @@ class AlocacaoContrato(models.Model):
                     name='uma_alocacao_ativa_por_funcionario',
                 )
             ]
+
+    def save(self, *args, **kwargs):
+        if self.data_fim is None:
+            abertas = AlocacaoContrato.objects.filter(
+                funcionario_id=self.funcionario_id, data_fim__isnull=True
+            ).exclude(pk=self.pk)
+            if abertas.exists():
+                raise ValidationError(_("Funcionário já possui alocação ativa."))
+        super().save(*args, **kwargs)
 
     @property
     def ativa(self):

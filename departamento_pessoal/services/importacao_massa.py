@@ -14,6 +14,8 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 
+from departamento_pessoal.models import Funcionario
+
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from openpyxl import Workbook, load_workbook
@@ -42,7 +44,8 @@ from departamento_pessoal.models import (
 # CONSTANTES — COLUNAS DA PLANILHA
 # ============================================================================
 
-STATUS_CHOICES_PLAN = ["ATIVO", "INATIVO", "FERIAS", "AFASTADO"]
+STATUS_CHOICES_PLAN = list(Funcionario.Status.values)
+
 SEXO_CHOICES_PLAN = ["M", "F", "O"]
 
 COLUNAS_FUNCIONARIO = [

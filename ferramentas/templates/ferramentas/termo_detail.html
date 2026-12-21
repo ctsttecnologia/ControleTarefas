@@ -1,7 +1,13 @@
 
 <!-- ferramentas/termo_detail.html -->
 {% extends 'ferramentas/ferramentas_base.html' %}
-{% load secure_url ferramentas_tags %}
+
+{% load static secure_url ferramentas_tags %}
+
+{% block ferramentas_extra_js %}
+<script src="{% static 'core/js/assinatura_remota.js' %}"></script>
+{% endblock %}
+
 
 {% block ferramentas_page_title %}Termo - {{ termo.pk }}{% endblock %}
 
@@ -136,10 +142,12 @@
                         </button>
                     </div>
                     {% else %}
-                    <p class="text-muted small mb-3">
-                        <i class="bi bi-info-circle me-1"></i>Nenhum link ativo. Use um dos canais abaixo para gerar e enviar.
-                    </p>
+                    <button type="button" class="btn btn-sm btn-outline-warning mb-3"
+                            onclick="gerarLinkAssinatura('ferramentas', 'termoderesponsabilidade', {{ termo.pk }}, this)">
+                        <i class="bi bi-link-45deg"></i> Gerar link
+                    </button>
                     {% endif %}
+
 
                     <form method="post" action="{% url 'ferramentas:enviar_link_assinatura' pk=termo.pk %}" class="mb-2">
                         {% csrf_token %}

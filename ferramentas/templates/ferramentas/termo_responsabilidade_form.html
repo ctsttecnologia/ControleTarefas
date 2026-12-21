@@ -68,7 +68,8 @@
 {% endblock %}
 
 {% block ferramentas_content %}
-<form method="post" id="termoForm" novalidate>
+
+<div method="post" id="termoForm" novalidate class="row justify-content-center">
     {% csrf_token %}
 
     {% if form.non_field_errors %}

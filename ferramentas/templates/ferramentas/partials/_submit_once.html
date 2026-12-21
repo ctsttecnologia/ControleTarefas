@@ -1,6 +1,6 @@
 <script>
 document.querySelectorAll('form.js-submit-once').forEach(function (form) {
-    form.addEventListener('submit', function (e) {
+    form.addEventListener('submit', (e) => {
         if (e.defaultPrevented) return;          // validação falhou: não trava o botão
         if (form.dataset.submitted) { e.preventDefault(); return; }
         form.dataset.submitted = '1';

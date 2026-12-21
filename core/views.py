@@ -29,7 +29,7 @@ from .models import AssinavelMixin, TokenAssinaturaRemota
 from django.db import close_old_connections, models
 from django.core.exceptions import ValidationError 
 from django.utils.http import url_has_allowed_host_and_scheme
-
+from core.utils import client_ip, get_filial_ativa, usuario_ve_todas_filiais
 
 
 logger = logging.getLogger(__name__)
@@ -311,54 +311,41 @@ def _obter_token_valido(token):
 
 @method_decorator(login_required, name='dispatch')
 class GerarLinkAssinaturaView(LoginRequiredMixin, View):
-    """
-    Gera (ou reaproveita) um token de assinatura remota para qualquer objeto.
-    Uso via URL: /core/assinatura-remota/gerar/<app_label>/<model_name>/<object_id>/
-    """
-
     def post(self, request, app_label, model_name, object_id):
-        content_type = get_object_or_404(ContentType, app_label=app_label, model=model_name)
-        modelo = content_type.model_class()
-        if not (hasattr(modelo, 'assinar_remotamente') and hasattr(modelo, 'dados_publicos_assinatura')):
+        ct = get_object_or_404(ContentType, app_label=app_label, model=model_name)
+        modelo = ct.model_class()
+        if modelo is None or not issubclass(modelo, AssinavelMixin):
             raise Http404
         if not request.user.has_perm(f'{app_label}.change_{model_name}'):
             return JsonResponse({'ok': False, 'erro': 'Sem permissão.'}, status=403)
-        qs = modelo.objects.all()
-        if not usuario_ve_todas_filiais(request.user) and hasattr(modelo, 'filial'):
-            qs = qs.filter(filial=get_filial_ativa(request.user, request))
-        objeto = get_object_or_404(escopo_filial(modelo._default_manager.all(), request)
-                           if hasattr(modelo, 'filial') else modelo._default_manager.all(),
-                           pk=object_id)
 
-        TokenAssinaturaRemota.objects.filter(
-            content_type=content_type, object_id=object_id,
-            usado_em__isnull=True, revogado_em__isnull=True,
-        ).update(revogado_em=timezone.now())
+        qs = modelo._base_manager.all()
+        lookup = getattr(modelo, 'FILIAL_LOOKUP', None)
+        if not request.user.is_superuser:
+            if lookup is None:
+                raise Http404
+            filial = get_filial_ativa(request.user, request)
+            if filial is not None:
+                qs = qs.filter(**{lookup: filial})
+            elif not usuario_ve_todas_filiais(request.user):
+                raise Http404
+        objeto = get_object_or_404(qs, pk=object_id)
 
-        token_obj = TokenAssinaturaRemota.gerar(objeto, usuario=request.user) 
+        if not objeto.pode_ser_assinado():
+            return JsonResponse({'ok': False, 'erro': 'Documento não pode ser assinado.'}, status=409)
 
-        link = request.build_absolute_uri(
-            reverse('core:assinatura_remota', kwargs={'token': str(token_obj.token)})
-        )
-
-        logger.info(
-            f'[ASSINATURA REMOTA] Token gerado para {app_label}.{model_name} '
-            f'(id={object_id}) por {request.user.username}'
-        )
-
+        token_obj = objeto.gerar_token_assinatura(usuario=request.user)
+        logger.info('[ASSINATURA REMOTA] Token gerado %s.%s id=%s por %s',
+                    app_label, model_name, object_id, request.user.pk)
         return JsonResponse({
             'ok': True,
-            'link': link,
+            'link': objeto.get_link_assinatura(token_obj, request),
             'expira_em': token_obj.expira_em.isoformat(),
             'dados': objeto.dados_publicos_assinatura(),
         })
 
-def _client_ip(request):
-    xff = request.META.get('HTTP_X_FORWARDED_FOR')
-    return xff.split(',')[0].strip() if xff else request.META.get('REMOTE_ADDR', '')
-
-def _rate_limit_excedido(request, prefixo, limite=15, janela=600):
-    key = f'{prefixo}:{_client_ip(request)}'
+def _rate_limit_excedido(request, prefixo, limite=15, janela=600, extra=''):
+    key = f'{prefixo}:{client_ip(request)}:{extra}'
     cache.add(key, 0, janela)
     try:
         return cache.incr(key) > limite
@@ -366,60 +353,75 @@ def _rate_limit_excedido(request, prefixo, limite=15, janela=600):
         return False
 
 
+def _obter_token_valido(token, lock=False):
+    qs = TokenAssinaturaRemota.objects.select_related('content_type')
+    if lock:
+        qs = qs.select_for_update()
+    t = qs.filter(token=token).first()
+    return t if t and t.valido else None
+
+
+def _objeto_travado(token_obj):
+    """Recarrega o objeto com lock, sem filtro de filial (o acesso é pelo token)."""
+    modelo = token_obj.content_type.model_class()
+    return modelo._base_manager.select_for_update().filter(pk=token_obj.object_id).first()
+
 def _ctx(token, token_obj, objeto, erro=None):
     return {'token': token, 'dados': objeto.dados_publicos_assinatura(),
             'tipo_objeto': token_obj.content_type.model, 'erro': erro}
 
+
 def _sem_cache(resp):
     resp['Referrer-Policy'] = 'no-referrer'
     resp['Cache-Control'] = 'no-store'
+    resp['X-Robots-Tag'] = 'noindex, nofollow'
     return resp
 
 
+def _erro(request, status=404):
+    return _sem_cache(render(request, 'core/assinatura_remota_erro.html', status=status))
+
+
 class AssinaturaRemotaView(View):
+    FORM = 'core/assinatura_remota_form.html'
+
     def get(self, request, token):
-        if _rate_limit_excedido(request, 'assinatura_remota_get', limite=30):
+        if _rate_limit_excedido(request, 'assin_get', limite=30):
             return HttpResponseTooManyRequests("Muitas tentativas. Aguarde.")
         token_obj = _obter_token_valido(token)
-        if not token_obj or token_obj.conteudo is None:
-            return render(request, 'core/assinatura_remota_erro.html', status=404)
-        return _sem_cache(render(request, 'core/assinatura_remota_form.html',
-                                 _ctx(token, token_obj, token_obj.conteudo)))
+        objeto = token_obj.conteudo if token_obj else None
+        if objeto is None or not objeto.pode_ser_assinado():
+            return _erro(request)
+        return _sem_cache(render(request, self.FORM, _ctx(token, token_obj, objeto)))
 
     def post(self, request, token):
-        if _rate_limit_excedido(request, 'assinatura_remota_post', limite=10):
+        if (_rate_limit_excedido(request, 'assin_post', limite=10)
+                or _rate_limit_excedido(request, 'assin_tok', limite=5, extra=str(token))):
             return HttpResponseTooManyRequests("Muitas tentativas. Aguarde.")
-        ip = _client_ip(request)
-        form = 'core/assinatura_remota_form.html'
-
+        ip = client_ip(request)
+        token_obj = objeto = None
         try:
             with transaction.atomic():
-                token_obj = (TokenAssinaturaRemota.objects.select_for_update()
-                             .select_related('content_type').filter(token=token).first())
-                if not token_obj or not token_obj.valido or token_obj.conteudo is None:
-                    return render(request, 'core/assinatura_remota_erro.html', status=404)
-                objeto = token_obj.conteudo
-
+                token_obj = _obter_token_valido(token, lock=True)
+                objeto = _objeto_travado(token_obj) if token_obj else None
+                if objeto is None:
+                    return _erro(request)
                 if request.POST.get('consentimento_lgpd') != 'on':
-                    return render(request, form, _ctx(token, token_obj, objeto,
-                        'É necessário concordar com o tratamento dos dados (LGPD).'), status=400)
+                    return _sem_cache(render(request, self.FORM, _ctx(token, token_obj, objeto,
+                        'É necessário concordar com o tratamento dos dados (LGPD).'), status=400))
                 if not objeto.pode_ser_assinado():
-                    return render(request, form, _ctx(token, token_obj, objeto,
-                        'Este registro já foi assinado.'), status=409)
+                    token_obj.revogado_em = timezone.now()
+                    token_obj.save(update_fields=['revogado_em'])
+                    return _erro(request, status=409)
 
-                objeto.assinar_remotamente(post_data=request.POST,
-                                           files_data=request.FILES, ip=ip)
+                objeto.assinar_remotamente(post_data=request.POST, files_data=request.FILES, ip=ip)
                 token_obj.marcar_utilizado(ip=ip)
         except ValidationError as e:
-            return render(request, form, _ctx(token, token_obj, objeto,
-                                              ' '.join(e.messages)), status=400)
+            return _sem_cache(render(request, self.FORM,
+                                     _ctx(token, token_obj, objeto, ' '.join(e.messages)), status=400))
         except Exception:
-            logger.exception('[ASSINATURA REMOTA] Falha token_id=%s',
-                             getattr(token_obj, 'pk', None))
-            return render(request, 'core/assinatura_remota_erro.html', {
-                'titulo': 'Erro ao processar assinatura',
-                'mensagem': 'Ocorreu um erro inesperado. Tente novamente.',
-            }, status=500)
+            logger.exception('[ASSINATURA REMOTA] Falha token_id=%s', getattr(token_obj, 'pk', None))
+            return _erro(request, status=500)
 
         logger.info('[ASSINATURA REMOTA] Concluída token_id=%s ip=%s', token_obj.pk, ip)
         return _sem_cache(render(request, 'core/assinatura_remota_sucesso.html'))

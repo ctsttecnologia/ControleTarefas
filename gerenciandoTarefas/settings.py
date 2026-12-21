@@ -22,6 +22,9 @@ load_dotenv(BASE_DIR / ".env", override=False)
 
 logger = logging.getLogger(__name__)
 
+DEBUG = config('DEBUG', default=False, cast=bool)
+
+
 # =============================================================================
 # DETECÇÃO DE AMBIENTE — fonte da verdade: variável ENVIRONMENT
 # =============================================================================
@@ -40,7 +43,6 @@ else:
 IS_PRE_PRODUCTION = not IS_DEVELOPMENT
 
 TESTING = 'test' in sys.argv or 'pytest' in sys.modules
-
 
 
 # =============================================================================
@@ -67,73 +69,49 @@ DOC_HASH_KEY = config('DOC_HASH_KEY')  # HMAC do numero_hash — sem default
 # em _deprecated_backup/). Não recriar sem necessidade real.
 
 
-DEBUG = config('DEBUG', default=IS_DEVELOPMENT, cast=bool)
-
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', cast=lambda v: [s.strip() for s in v.split(',')])
-
-# CSRF/CORS Origins - adaptativo por ambiente
 if IS_DEVELOPMENT:
-    CSRF_TRUSTED_ORIGINS = [
-        'http://127.0.0.1:8000',
-        'http://localhost:8000',
-        'http://10.0.2.2:8000',
-    ]
-    CORS_ALLOWED_ORIGINS = [
-        'http://127.0.0.1:8000',
-        'http://localhost:8000',
-        'http://10.0.2.2:8000',
-    ]
+    _default_origins = 'http://127.0.0.1:8000,http://localhost:8000,http://10.0.2.2:8000'
 else:
-    CSRF_TRUSTED_ORIGINS = [
-        'https://www.cetestgerenciandotarefas.com.br',
-        'https://cetestgerenciandotarefas.com.br',
-    ]
-    CORS_ALLOWED_ORIGINS = [
-        'https://cetestgerenciandotarefas.com.br',
-    ]
+    _default_origins = ('https://www.cetestgerenciandotarefas.com.br,'
+                        'https://cetestgerenciandotarefas.com.br')
+
 
 # =============================================================================
 # SEGURANÇA - CONFIGURAÇÕES ADAPTATIVAS POR AMBIENTE
 # =============================================================================
-if IS_PRE_PRODUCTION:
-    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-    USE_X_FORWARDED_HOST = True
-    CSRF_COOKIE_SECURE = True
-    SESSION_COOKIE_SECURE = True
-    SECURE_SSL_REDIRECT = True
-    SECURE_HSTS_SECONDS = 31536000
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-    SECURE_HSTS_PRELOAD = True
-else:
-    SECURE_PROXY_SSL_HEADER = None
-    USE_X_FORWARDED_HOST = False
-    CSRF_COOKIE_SECURE = False
-    SESSION_COOKIE_SECURE = False
-    SECURE_SSL_REDIRECT = False
-    SECURE_HSTS_SECONDS = 0
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = False
-    SECURE_HSTS_PRELOAD = False
+# HTTPS só é forçado em produção com DEBUG desligado (DEBUG=True nunca trava o dev local)
+_HTTPS = IS_PRE_PRODUCTION and not DEBUG
+
+if IS_PRE_PRODUCTION and DEBUG:
+    logger.warning("⚠️ DEBUG=True em produção! Proteções HTTPS desativadas.")
+
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https') if _HTTPS else None
+USE_X_FORWARDED_HOST = _HTTPS
+CSRF_COOKIE_SECURE = _HTTPS
+SESSION_COOKIE_SECURE = _HTTPS
+SECURE_SSL_REDIRECT = _HTTPS
+SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', default=3600, cast=int) if _HTTPS else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _HTTPS
+SECURE_HSTS_PRELOAD = _HTTPS and config('SECURE_HSTS_PRELOAD', default=False, cast=bool)
 
 SECURE_CONTENT_TYPE_NOSNIFF = True
-#SECURE_BROWSER_XSS_FILTER = True
-SECURE_REFERRER_POLICY = 'same-origin'
+SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = 'DENY'
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False
 SESSION_COOKIE_SAMESITE = 'Lax'
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 14  # 14 dias
 
-# =============================================================================
-# TRAVA DE SEGURANÇA — em DEBUG, nunca forçar HTTPS (evita travar dev local)
-# =============================================================================
-if DEBUG:
-    SECURE_SSL_REDIRECT = False
-    SESSION_COOKIE_SECURE = False
-    CSRF_COOKIE_SECURE = False
-    SECURE_HSTS_SECONDS = 0
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = False
-    SECURE_HSTS_PRELOAD = False
-    SECURE_PROXY_SSL_HEADER = None
+
+def _split_csv(v):
+    return [s.strip() for s in v.split(',') if s.strip()]
+
+AI_FALLBACK_MODELS = config('AI_FALLBACK_MODELS', default='', cast=_split_csv)
+ALLOWED_HOSTS = config('ALLOWED_HOSTS', cast=_split_csv)
+CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default=_default_origins, cast=_split_csv)
+CORS_ALLOWED_ORIGINS = config('CORS_ALLOWED_ORIGINS', default=_default_origins, cast=_split_csv)
+
+
 
 # =============================================================================
 # JWT (JSON Web Token) - Configurações do Simple JWT
@@ -274,10 +252,7 @@ TEMPLATES = [
     },
 ]
 
-DEFAULT_CHARSET = 'utf-8'
-FILE_CHARSET = 'utf-8'  
-DEFAULT_CONTENT_TYPE = 'text/html'
-
+DEFAULT_CHARSET = 'utf-8' 
 CRISPY_TEMPLATE_PACK = 'bootstrap5'
 CRISPY_ALLOWED_TEMPLATE_PACKS = "bootstrap5"
 
@@ -538,9 +513,6 @@ AI_IMAGE_DETAIL = 'auto'   # 'low' deixa mais rápido e mais barato
 AI_MAX_TOKENS = 8000
 
 
-AI_FALLBACK_MODELS = config('AI_FALLBACK_MODELS', default='', cast=lambda v: [s.strip() for s in v.split(',') if s.strip()])
-
-
 # =============================================================================
 # CHANNELS (WebSocket) - CONFIGURAÇÃO ADAPTATIVA
 # =============================================================================
@@ -664,7 +636,7 @@ _QUIET_LOGGERS = [
     'twisted',
 ]
 
-if TESTING in sys.argv:
+if TESTING:
     STORAGES = {
         "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
         "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
@@ -687,10 +659,6 @@ CACHES = {
 # A unicidade é garantida por coluna gerada (migração pgr_gestao.0015).
 SILENCED_SYSTEM_CHECKS = ['models.W036']
 
-CONTENT_SECURITY_POLICY = {
-    "DIRECTIVES": {
-        "img-src": ("'self'", "data:"),
-        "script-src": ("'self'", "https://cdn.jsdelivr.net"),
-    }
-}
-REFERRER_POLICY = "same-origin"
+TRUSTED_PROXIES = config('TRUSTED_PROXIES', default='', cast=_split_csv)
+
+DEBUG = config('DEBUG', default=IS_DEVELOPMENT, cast=bool)

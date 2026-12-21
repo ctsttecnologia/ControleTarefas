@@ -12,7 +12,7 @@ from typing import Optional, TYPE_CHECKING
 from django.contrib import messages
 from django.shortcuts import redirect
 from django.urls import reverse, NoReverseMatch
-
+from django.conf import settings
 from core.constants import SESSION_FILIAL_ATIVA
 
 if TYPE_CHECKING:
@@ -156,3 +156,11 @@ def write_cell(ws, row, col, value):
         cell.data_type = "s"
     return cell
 
+def client_ip(request):
+    """Só confia no XFF se o request vier de um proxy listado em TRUSTED_PROXIES."""
+    remote = request.META.get('REMOTE_ADDR', '')
+    if remote in getattr(settings, 'TRUSTED_PROXIES', ()):
+        xff = request.META.get('HTTP_X_FORWARDED_FOR', '')
+        if xff:
+            return xff.split(',')[0].strip()
+    return remote
