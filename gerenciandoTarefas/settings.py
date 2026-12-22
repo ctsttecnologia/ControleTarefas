@@ -662,3 +662,6 @@ SILENCED_SYSTEM_CHECKS = ['models.W036']
 TRUSTED_PROXIES = config('TRUSTED_PROXIES', default='', cast=_split_csv)
 
 DEBUG = config('DEBUG', default=IS_DEVELOPMENT, cast=bool)
+# settings de teste
+LOGGING["loggers"]["django.request"] = {"level": "ERROR"}
+

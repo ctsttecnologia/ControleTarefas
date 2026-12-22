@@ -10,6 +10,9 @@ from django.urls import reverse
 from core.constants import SESSION_FILIAL_ATIVA
 from departamento_pessoal.models import Cargo, Departamento, Documento, Funcionario
 from usuario.models import Filial
+import pytest
+from django.contrib.auth.models import Permission
+from django.urls import reverse
 
 User = get_user_model()
 CPF = '12345678909'
@@ -172,3 +175,32 @@ class VazamentoDadosTests(TestCase):
                 if r.status_code == 302:
                     self.assertNotIn(str(self.func_b.pk), r['Location'].split('?')[0].rstrip('/').split('/')[-1:])
                 self.assertNotContains(r, 'Fulano B', status_code=r.status_code)
+
+
+@pytest.mark.django_db
+class TestFuncionarioFoto:
+    def url(self, f):
+        return reverse("departamento_pessoal:funcionario_foto", args=[f.pk])
+
+    def test_dono_ve_propria_foto(self, client, funcionario_com_foto):
+        client.force_login(funcionario_com_foto.usuario)
+        assert client.get(self.url(funcionario_com_foto)).status_code == 200
+
+    def test_outro_sem_permissao_recebe_403(self, client, funcionario_com_foto, outro_usuario):
+        client.force_login(outro_usuario)
+        assert client.get(self.url(funcionario_com_foto)).status_code == 403
+
+    def test_rh_com_permissao_ve(self, client, funcionario_com_foto, outro_usuario):
+        outro_usuario.user_permissions.add(
+            Permission.objects.get(codename="view_funcionario")
+        )
+        client.force_login(outro_usuario)
+        assert client.get(self.url(funcionario_com_foto)).status_code == 200
+
+    def test_anonimo_redireciona(self, client, funcionario_com_foto):
+        assert client.get(self.url(funcionario_com_foto)).status_code == 302
+
+    def test_sem_cache_compartilhado(self, client, funcionario_com_foto):
+        client.force_login(funcionario_com_foto.usuario)
+        resp = client.get(self.url(funcionario_com_foto))
+        assert "private" in resp["Cache-Control"]

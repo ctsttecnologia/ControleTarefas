@@ -15,7 +15,6 @@ import logging
 import mimetypes
 import os
 from datetime import timedelta
-from pathlib import Path
 import urllib.request
 
 import pandas as pd
@@ -50,8 +49,9 @@ from weasyprint import HTML
 from core.decorators import app_permission_required
 from core.mixins import (
     AppPermissionMixin, FilialCreateMixin, FuncionarioRequiredMixin,
-    ViewFilialScopedMixin, PermissionRequiredMixin, escopo_filial, get_object_filial,
+    ViewFilialScopedMixin, escopo_filial, get_object_filial,
 )
+
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.utils.http import url_has_allowed_host_and_scheme
 from core.utils import get_filial_ativa as resolver_filial_ativa, usuario_ve_todas_filiais
@@ -66,7 +66,10 @@ from .models import (
 )
 from .services.contratos import trocar_contrato
 from .services.importacao_massa import gerar_planilha_modelo, processar_planilha
-from django.contrib.auth.views import redirect_to_login
+from django.utils.cache import patch_vary_headers
+from django.views import View
+from django.views.decorators.cache import cache_control
+from .models import Funcionario
 
 
 audit = logging.getLogger('lgpd.auditoria')
@@ -1396,51 +1399,46 @@ def _redirect_next(request, fallback):
         return redirect(destino)
     return redirect(fallback)
 
-@method_decorator(never_cache, name='dispatch')
-@method_decorator(ratelimit(key='user', rate='600/h', block=True), name='dispatch')
-class FuncionarioFotoView(LoginRequiredMixin, PermissionRequiredMixin, View):
+@method_decorator(cache_control(private=True, max_age=3600), name="dispatch")
+@method_decorator(ratelimit(key="user_or_ip", rate="120/m", block=True), name="dispatch")
+class FuncionarioFotoView(LoginRequiredMixin, View):
     """
-    Avatar: qualquer usuário logado vê fotos de funcionários ATIVOS
-    da filial ativa (core.mixins.escopo_filial). Entrega só a imagem.
+    Avatar: o dono vê a própria foto (qualquer filial/status);
+    terceiros só de funcionários ATIVOS no escopo da filial.
+    Anônimo -> 302 para o login (padrão do projeto).
     """
-    permission_required = ''
-    raise_exception = True  # 403 em vez de redirect (é uma <img>)
-    http_method_names = ['get', 'head']
+    http_method_names = ["get", "head"]
 
-    def handle_no_permission(self):
-        if not self.request.user.is_authenticated:
-            return redirect_to_login(
-                self.request.get_full_path(),
-                self.get_login_url(),
-                self.get_redirect_field_name(),
-            )
-        raise PermissionDenied
-    
+    def _get_funcionario(self, request, pk):
+        base = (
+            Funcionario._base_manager
+            .filter(pk=pk)
+            .exclude(foto_3x4="")
+            .exclude(foto_3x4__isnull=True)
+            .only("pk", "foto_3x4", "filial", "status", "usuario")
+        )
+        proprio = base.filter(usuario_id=request.user.pk).first()
+        if proprio is not None:
+            return proprio
+        return escopo_filial(base.filter(status="ATIVO"), request).first()
+
+        #Se a foto de terceiros também tiver que exigir view_funcionario (só RH), troque a última linha de _get_funcionario por:
+        #if not request.user.has_perm("departamento_pessoal.view_funcionario"):
+            #return None
+        #return escopo_filial(base.filter(status="ATIVO"), request).first()
+
     def get(self, request, pk, *args, **kwargs):
-        base = (Funcionario._base_manager
-                .filter(pk=pk)
-                .exclude(foto_3x4='')
-                .exclude(foto_3x4__isnull=True)
-                .only('pk', 'foto_3x4', 'filial', 'status', 'usuario'))  # ajuste p/ 'user' se for o caso
-
-        # Própria foto: qualquer filial, qualquer status
-        funcionario = base.filter(usuario_id=request.user.pk).first()
-
-        # Terceiros: só ATIVO e dentro do escopo da filial
+        funcionario = self._get_funcionario(request, pk)
         if funcionario is None:
-            funcionario = escopo_filial(base.filter(status='ATIVO'), request).first()
+            raise Http404  # sem foto, fora do escopo ou inexistente: indistinguível
 
-        if funcionario is None:
+        mime = mimetypes.guess_type(funcionario.foto_3x4.name)[0] or ""
+        if mime not in _FOTO_MIMES:
             raise Http404
 
-        if (mimetypes.guess_type(funcionario.foto_3x4.name)[0] or '') not in _FOTO_MIMES:
-            raise Http404
-
-        response = _servir_arquivo_protegido(funcionario.foto_3x4, f'avatar-{pk}')
-        response['Cache-Control'] = 'private, max-age=3600'
-        response['Vary'] = 'Cookie'
+        response = _servir_arquivo_protegido(funcionario.foto_3x4, f"avatar-{pk}")
+        patch_vary_headers(response, ["Cookie"])
         return response
-
 
 
 @method_decorator(ratelimit(key='user', rate='30/h', block=True), name='dispatch')
