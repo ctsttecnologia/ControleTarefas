@@ -2,11 +2,10 @@
 <!-- ferramentas/mala_detail.html -->
 {% extends 'ferramentas/ferramentas_base.html' %}
 {% load static secure_url %}
-...
+
 {% block ferramentas_extra_js %}
 <script src="{% static 'core/js/assinatura_remota.js' %}"></script>
 {% endblock %}
-
 
 {% block ferramentas_page_title %}{{ mala.nome }}{% endblock %}
 
@@ -25,6 +24,7 @@
         <i class="bi bi-arrow-left"></i> Lista
     </a>
     {% endif %}
+
     {% if perms.ferramentas.change_mala or user.is_superuser %}
     <a href="{% url 'ferramentas:mala_update' pk=mala.pk %}" class="btn btn-light fw-semibold">
         <i class="bi bi-pencil"></i> Editar
@@ -46,10 +46,12 @@
                     {% else %}text-bg-danger{% endif %}">
                     <i class="bi bi-lightning me-1"></i>Status e Ações
                 </div>
+
                 <div class="card-body text-center">
                     {% if mala.status == 'disponivel' %}
                         <i class="bi bi-check-circle-fill display-4 text-success"></i>
                         <h5 class="mt-2 text-success">Disponível</h5>
+
                         {% if perms.ferramentas.retirar_mala or user.is_superuser %}
                         <div class="d-grid mt-3">
                             <a href="{% url 'ferramentas:retirar_mala' mala_pk=mala.pk %}" class="btn btn-primary">
@@ -61,15 +63,21 @@
                     {% elif mala.status == 'em_uso' %}
                         <i class="bi bi-person-fill-up display-4 text-warning"></i>
                         <h5 class="mt-2 text-warning">Em Uso</h5>
+
                         {% if movimentacao_ativa %}
                         <p class="text-muted small">
                             Por <strong>{{ movimentacao_ativa.funcionario.nome_completo }}</strong>
+
                             {% if movimentacao_ativa.esta_atrasada %}
-                            <br><span class="badge bg-danger mt-1">
-                                <i class="bi bi-exclamation-triangle me-1"></i>{{ movimentacao_ativa.dias_atraso }} dia{{ movimentacao_ativa.dias_atraso|pluralize:"s" }} de atraso
+                            <br>
+                            <span class="badge bg-danger mt-1">
+                                <i class="bi bi-exclamation-triangle me-1"></i>
+                                {{ movimentacao_ativa.dias_atraso }}
+                                dia{{ movimentacao_ativa.dias_atraso|pluralize:"s" }} de atraso
                             </span>
                             {% endif %}
                         </p>
+
                         {% if perms.ferramentas.devolver_mala or user.is_superuser %}
                         <div class="d-grid">
                             <a href="{% url 'ferramentas:devolver_movimentacao' pk=movimentacao_ativa.pk %}" class="btn btn-success">
@@ -86,7 +94,9 @@
 
                     {% else %}
                         <i class="bi bi-x-circle-fill display-4 text-danger"></i>
-                        <h5 class="mt-2 text-danger">{{ mala.get_status_display|default:"Indisponível" }}</h5>
+                        <h5 class="mt-2 text-danger">
+                            {{ mala.get_status_display|default:"Indisponível" }}
+                        </h5>
                     {% endif %}
                 </div>
             </div>
@@ -96,6 +106,7 @@
                 <div class="card-header fw-bold">
                     <i class="bi bi-info-circle me-2"></i>Ficha Técnica
                 </div>
+
                 <ul class="list-group list-group-flush small">
                     <li class="list-group-item d-flex justify-content-between">
                         <span class="text-muted">Código</span>
@@ -121,16 +132,23 @@
                 <div class="card-header fw-bold">
                     <i class="bi bi-qr-code me-2"></i>QR Code
                 </div>
+
                 <div class="card-body text-center">
                     {% if pode_ver_qr and mala.qr_code %}
-                    <img src="{{ mala.qr_code.url }}" alt="QR {{ mala.codigo_identificacao }}" class="img-fluid" style="max-width:180px">
+                    <img
+                        src="{{ mala.qr_code.url }}"
+                        alt="QR {{ mala.codigo_identificacao }}"
+                        class="img-fluid"
+                        style="max-width: 180px"
+                    >
                     {% endif %}
 
                     {% if pode_gerar_qr %}
                     <form method="post" action="{% url 'ferramentas:gerar_qrcode_item' 'mala' mala.pk %}" class="d-inline">
                         {% csrf_token %}
                         <button class="btn btn-outline-primary btn-sm">
-                        <i class="bi bi-qr-code"></i> {% if mala.qr_code %}Regerar{% else %}Gerar{% endif %} QR
+                            <i class="bi bi-qr-code"></i>
+                            {% if mala.qr_code %}Regerar{% else %}Gerar{% endif %} QR
                         </button>
                     </form>
                     {% endif %}
@@ -146,23 +164,28 @@
                     <span><i class="bi bi-tools me-2"></i>Itens na Mala</span>
                     <span class="badge bg-primary">{{ total_itens }}</span>
                 </div>
+
                 <div class="list-group list-group-flush">
                     {% for item in mala.itens.all %}
-                    <a href="{{ item.get_absolute_url }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
+                    <a href="{{ item.get_absolute_url }}"
+                       class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
                         <div>
                             <strong>{{ item.nome }}</strong>
                             <small class="d-block text-muted">{{ item.codigo_identificacao }}</small>
                         </div>
+
                         <span class="badge
-                            {% if item.status == 'disponivel' %}bg-success
-                            {% elif item.status == 'em_uso' %}bg-warning
-                            {% elif item.status == 'em_manutencao' %}bg-info
+                            {% if item.status_efetivo == 'disponivel' %}bg-success
+                            {% elif item.status_efetivo == 'em_uso' %}bg-warning
+                            {% elif item.status_efetivo == 'em_manutencao' %}bg-info
                             {% else %}bg-danger{% endif %}">
-                            {{ item.get_status_display }}
+                            {{ item.get_status_efetivo_display }}
                         </span>
                     </a>
                     {% empty %}
-                    <div class="list-group-item text-center text-muted py-3">Nenhuma ferramenta na mala.</div>
+                    <div class="list-group-item text-center text-muted py-3">
+                        Nenhuma ferramenta na mala.
+                    </div>
                     {% endfor %}
                 </div>
             </div>
@@ -172,6 +195,7 @@
                 <div class="card-header fw-bold">
                     <i class="bi bi-arrow-left-right me-2"></i>Histórico de Movimentações
                 </div>
+
                 <div class="table-responsive">
                     <table class="table table-hover small mb-0 align-middle">
                         <thead class="table-light">
@@ -184,6 +208,7 @@
                                 <th>Assinatura</th>
                             </tr>
                         </thead>
+
                         <tbody>
                             {% for mov in movimentacoes %}
                             <tr>
@@ -206,9 +231,12 @@
                                 <td>
                                     {% for assinatura in mov.assinaturas.all %}
                                         {% if assinatura.pode_ser_assinado %}
-                                            <button type="button" class="btn btn-sm btn-outline-warning"
-                                                    onclick="gerarLinkAssinatura('ferramentas', 'assinaturamovimentacao', {{ assinatura.pk }}, this)">
-                                                <i class="bi bi-link-45deg"></i> Link Remoto ({{ assinatura.get_tipo_display }})
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm btn-outline-warning"
+                                                onclick="gerarLinkAssinatura('ferramentas', 'assinaturamovimentacao', {{ assinatura.pk }}, this)">
+                                                <i class="bi bi-link-45deg"></i>
+                                                Link Remoto ({{ assinatura.get_tipo_display }})
                                             </button>
                                         {% else %}
                                             <span class="badge bg-success">Assinado</span>
@@ -219,7 +247,11 @@
                                 </td>
                             </tr>
                             {% empty %}
-                            <tr><td colspan="6" class="text-center text-muted py-3">Nenhuma movimentação.</td></tr>
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-3">
+                                    Nenhuma movimentação.
+                                </td>
+                            </tr>
                             {% endfor %}
                         </tbody>
                     </table>
@@ -229,4 +261,5 @@
     </div>
 </div>
 {% endblock %}
+
 

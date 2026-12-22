@@ -5,55 +5,50 @@ Views do app Relatório Fotográfico.
 
 Fluxo de imagens:
 - No upload (FotoRelatorio.save), a imagem é SANITIZADA (remoção de
-  EXIF/metadados) e PADRONIZADA (800x600, JPEG q=80). O arquivo salvo
-  no storage já é o definitivo, usado na exibição e na exportação.
+  EXIF/metadados) e PADRONIZADA (800x600, JPEG q=80).
 - Word/PDF usam diretamente `foto.imagem`, sem cópias temporárias.
 
 Segurança (3 camadas):
 1. Login + acesso ao app (LoginRequiredMixin / AppPermissionMixin).
 2. Permissão por ação (AdminOrPermissionRequiredMixin).
-3. Escopo de objeto (ViewFilialScopedMixin + RelatorioScopeMixin):
-   nenhuma view busca objeto fora do queryset escopado.
+3. Escopo de objeto (ViewFilialScopedMixin + RelatorioScopeMixin).
 """
-import uuid
 import json
 import logging
+import uuid
 from decimal import Decimal, InvalidOperation
-from django.utils import timezone
+
 import cloudinary.uploader
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
-from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Count, Max, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse_lazy
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.generic import (
     CreateView, DeleteView, DetailView, ListView, UpdateView, View,
 )
 from django.views.generic.detail import SingleObjectMixin
-from django.conf import settings
+
 from core.mixins import (
     AdminOrPermissionRequiredMixin,
     AppPermissionMixin,
     FilialCreateMixin,
     ViewFilialScopedMixin,
 )
-from .services.analise_texto import analise_para_texto
+
 from .forms import RelatorioFotograficoForm
-from .models import (
-    FotoRelatorio,
-    RelatorioFotografico,
-    RelatorioVisao,
-)
+from .models import FotoRelatorio, RelatorioFotografico, RelatorioVisao
+from .services.analise_texto import analise_para_texto
 from .services.docx_generator import gerar_docx_relatorio
 from .services.pdf_generator import gerar_pdf_relatorio
-
-
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -71,6 +66,8 @@ PERM_FOTO_ADD = f'{APP_LABEL}.add_fotorelatorio'
 PERM_FOTO_CHANGE = f'{APP_LABEL}.change_fotorelatorio'
 PERM_FOTO_DELETE = f'{APP_LABEL}.delete_fotorelatorio'
 
+MSG_FINALIZADO = 'Relatório finalizado não pode ser alterado.'
+
 
 # -----------------------------------------------------------------------
 # HELPERS
@@ -83,7 +80,7 @@ def is_admin(user):
 
 
 def _parse_data(valor):
-    """Converte 'AAAA-MM-DD' em date; retorna None se vazio ou inválido."""
+    """Converte 'AAAA-MM-DD' em date; None se vazio ou inválido."""
     try:
         return parse_date((valor or '').strip())
     except ValueError:  # ex.: 2026-02-30
@@ -91,7 +88,7 @@ def _parse_data(valor):
 
 
 def _coord(lista, i):
-    """Retorna Decimal da posição i ou None se ausente/inválido."""
+    """Decimal da posição i ou None se ausente/inválido."""
     if i >= len(lista) or not lista[i]:
         return None
     try:
@@ -114,8 +111,20 @@ USER_TEM_FILIAL = _user_tem_campo_filial()
 def _destruir_cloudinary(public_id):
     try:
         cloudinary.uploader.destroy(public_id, resource_type='image')
-    except Exception:  # não bloqueia a operação por falha externa
+    except Exception:  # falha externa não bloqueia a operação
         logger.exception('Falha ao remover imagem %s do Cloudinary', public_id)
+
+
+def _fmt_dt(dt):
+    return timezone.localtime(dt).strftime('%d/%m/%Y %H:%M') if dt else ''
+
+
+def _nome(user):
+    return (user.get_full_name() or user.username) if user else ''
+
+
+def _texto_visao(visao):
+    return visao.texto or analise_para_texto(visao.resultado or {})
 
 
 # -----------------------------------------------------------------------
@@ -124,13 +133,9 @@ def _destruir_cloudinary(public_id):
 
 class RelatorioScopeMixin:
     """
-    Escopo vertical:
-    - Admin/superuser ou 'view_all_relatorios_filial': todos da filial ativa
-      (o filtro de filial é feito pelo ViewFilialScopedMixin).
+    - Admin ou 'view_all_relatorios_filial': todos da filial ativa.
     - Demais: apenas onde é responsável ou criador.
-
-    Sem .distinct(): os filtros são FKs da própria tabela (sem JOIN),
-    e DISTINCT é incompatível com select_for_update no PostgreSQL.
+    Sem .distinct(): incompatível com select_for_update no PostgreSQL.
     """
 
     def get_queryset(self):
@@ -148,17 +153,20 @@ class BaseRelatorioMixin(
     ViewFilialScopedMixin,
     RelatorioScopeMixin,
 ):
-    """Base para views que operam sobre um relatório já existente."""
+    """Base para views que operam sobre um relatório existente."""
     app_label_required = APP_LABEL
     model = RelatorioFotografico
-    raise_exception = True  # 403 em vez de redirect p/ login
+    raise_exception = True
 
 
 class BloqueiaFinalizadoMixin:
-    """Impede alterações em relatórios finalizados."""
+    """Impede alterações em relatórios finalizados (admin pode)."""
 
     def relatorio_bloqueado(self, relatorio):
         return relatorio.status == RelatorioFotografico.STATUS_FINALIZADO
+
+    def bloqueado_para_usuario(self, relatorio):
+        return self.relatorio_bloqueado(relatorio) and not is_admin(self.request.user)
 
 
 class FotoBaseView(BaseRelatorioMixin, BloqueiaFinalizadoMixin,
@@ -195,14 +203,14 @@ class RelatorioListView(BaseRelatorioMixin, ListView):
     paginate_by = 20
 
     def get_scoped_queryset(self):
-        return (
-            super().get_queryset()
-            .select_related('responsavel', 'filial')
-            .prefetch_related('fotos')  # evita N+1 em relatorio.fotos.count
-        )
+        return super().get_queryset()
 
     def get_queryset(self):
-        qs = self.get_scoped_queryset()
+        qs = (
+            self.get_scoped_queryset()
+            .select_related('responsavel', 'filial')
+            .annotate(total_fotos_qtd=Count('fotos'))
+        )
         g = self.request.GET
 
         busca = g.get('q', '').strip()
@@ -233,7 +241,6 @@ class RelatorioListView(BaseRelatorioMixin, ListView):
             'responsavel_filtro': g.get('responsavel', ''),
             'data_inicio': g.get('data_inicio', ''),
             'data_fim': g.get('data_fim', ''),
-            # Só responsáveis visíveis no escopo do usuário
             'responsaveis': User.objects.filter(
                 pk__in=self.get_scoped_queryset().values('responsavel_id')
             ).order_by('first_name', 'username'),
@@ -241,15 +248,23 @@ class RelatorioListView(BaseRelatorioMixin, ListView):
         return ctx
 
 
-class RelatorioDetailView(BaseRelatorioMixin, DetailView):
+class RelatorioDetailView(BaseRelatorioMixin, BloqueiaFinalizadoMixin, DetailView):
     permission_required = PERM_VIEW
     template_name = 'relatorio_fotografico/relatorio_detail.html'
     context_object_name = 'relatorio'
 
+    def get_queryset(self):
+        return super().get_queryset().select_related('responsavel', 'filial')
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        user = self.request.user
         ctx['paginas'] = self.object.paginas
         ctx['total_folhas'] = self.object.total_folhas
+        ctx['pode_editar_observacoes'] = (
+            (is_admin(user) or user.has_perm(PERM_CHANGE))
+            and not self.bloqueado_para_usuario(self.object)
+        )
         return ctx
 
 
@@ -279,29 +294,53 @@ class RelatorioUpdateView(BaseRelatorioMixin, BloqueiaFinalizadoMixin, UpdateVie
     form_class = RelatorioFotograficoForm
     template_name = 'relatorio_fotografico/relatorio_form.html'
 
-    def get_object(self, queryset=None):
-        obj = super().get_object(queryset)
-        self._bloqueado = self.relatorio_bloqueado(obj) and not is_admin(self.request.user)
-        return obj
+    def dispatch(self, request, *args, **kwargs):
+        # Autenticação/permissão rodam no super().dispatch;
+        # o bloqueio é checado em get/post, após o objeto ser carregado.
+        return super().dispatch(request, *args, **kwargs)
 
-    def _redirect_bloqueado(self):
-        messages.warning(self.request, 'Relatório finalizado não pode ser editado.')
-        return redirect('relatorio_fotografico:detail', pk=self.object.pk)
+    def _checar_bloqueio(self):
+        self.object = self.get_object()
+        if self.bloqueado_para_usuario(self.object):
+            messages.warning(self.request, 'Relatório finalizado não pode ser editado.')
+            return redirect('relatorio_fotografico:detail', pk=self.object.pk)
+        return None
 
     def get(self, request, *args, **kwargs):
-        self.object = self.get_object()
-        if self._bloqueado:
-            return self._redirect_bloqueado()
-        return super().get(request, *args, **kwargs)
+        return self._checar_bloqueio() or super().get(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
-        self.object = self.get_object()
-        if self._bloqueado:
-            return self._redirect_bloqueado()
-        return super().post(request, *args, **kwargs)
+        return self._checar_bloqueio() or super().post(request, *args, **kwargs)
 
     def get_success_url(self):
         return reverse_lazy('relatorio_fotografico:detail', args=[self.object.pk])
+
+
+class RelatorioObservacoesUpdateView(
+    BaseRelatorioMixin, BloqueiaFinalizadoMixin, SingleObjectMixin, View
+):
+    """Atualiza a descrição diretamente na página de detalhe."""
+    permission_required = PERM_CHANGE
+    http_method_names = ['post']
+
+    def post(self, request, *args, **kwargs):
+        relatorio = self.get_object()
+        destino = redirect('relatorio_fotografico:detail', pk=relatorio.pk)
+
+        if self.bloqueado_para_usuario(relatorio):
+            messages.warning(request, 'Relatório finalizado não pode ser editado.')
+            return destino
+
+        observacoes = request.POST.get('observacoes', '').strip()
+        max_len = RelatorioFotografico._meta.get_field('observacoes').max_length
+        if max_len and len(observacoes) > max_len:
+            messages.error(request, f'Descrição excede {max_len} caracteres.')
+            return destino
+
+        relatorio.observacoes = observacoes
+        relatorio.save(update_fields=['observacoes', 'updated_at'])
+        messages.success(request, 'Descrição do relatório atualizada.')
+        return destino
 
 
 class RelatorioDeleteView(BaseRelatorioMixin, DeleteView):
@@ -316,7 +355,6 @@ class RelatorioDeleteView(BaseRelatorioMixin, DeleteView):
         ]
         with transaction.atomic():
             response = super().form_valid(form)
-            # Só remove do Cloudinary se a exclusão for confirmada no banco
             for pid in public_ids:
                 transaction.on_commit(lambda p=pid: _destruir_cloudinary(p))
         messages.success(self.request, 'Relatório excluído com sucesso.')
@@ -345,25 +383,14 @@ class RelatorioFinalizarView(BaseRelatorioMixin, SingleObjectMixin, View):
         return redirect('relatorio_fotografico:detail', pk=relatorio.pk)
 
 
+# -----------------------------------------------------------------------
+# ANÁLISE IA
+# -----------------------------------------------------------------------
 
-class RelatorioAnaliseIACreateView(BaseRelatorioMixin, DetailView):
-    """
-        Solicita uma nova análise de um relatório finalizado.
-        Retorna JSON com {'ok': True, 'analise_id': <id>, 'status': <status>}.
-        Se já existir uma análise em andamento, retorna o ID e status dela."""
-    model = RelatorioFotografico
+class RelatorioAnaliseIACreateView(BaseRelatorioMixin, SingleObjectMixin, View):
+    """Solicita análise de relatório finalizado. Reaproveita a que estiver em andamento."""
     permission_required = PERM_CHANGE
     http_method_names = ['post']
-
-    def get_object(self):
-        """
-        Busca o relatório respeitando as permissões
-        e o escopo de acesso do usuário.
-        """
-        return get_object_or_404(
-            self.get_queryset(),
-            pk=self.kwargs.get('pk')
-        )
 
     def post(self, request, *args, **kwargs):
         relatorio = self.get_object()
@@ -375,22 +402,22 @@ class RelatorioAnaliseIACreateView(BaseRelatorioMixin, DetailView):
             }, status=400)
 
         with transaction.atomic():
-            # Impede solicitações simultâneas para o mesmo relatório.
-            relatorio = (
-                self.get_queryset()
-                .select_for_update()
-                .get(pk=relatorio.pk)
+            # Lock impede solicitações simultâneas.
+            relatorio = self.get_queryset().select_for_update().get(pk=relatorio.pk)
+
+            existente = (
+                RelatorioVisao.objects
+                .filter(
+                    relatorio=relatorio,
+                    foto__isnull=True,
+                    status__in=[
+                        RelatorioVisao.STATUS_AGUARDANDO,
+                        RelatorioVisao.STATUS_PROCESSANDO,
+                    ],
+                )
+                .order_by('-created_at')
+                .first()
             )
-
-            existente = RelatorioVisao.objects.filter(
-                relatorio=relatorio,
-                foto__isnull=True,
-                status__in=[
-                    RelatorioVisao.STATUS_AGUARDANDO,
-                    RelatorioVisao.STATUS_PROCESSANDO,
-                ],
-            ).order_by('-created_at').first()
-
             if existente:
                 return JsonResponse({
                     'ok': True,
@@ -409,12 +436,9 @@ class RelatorioAnaliseIACreateView(BaseRelatorioMixin, DetailView):
                 versao_prompt='v1',
             )
 
-            # Só envia para o Celery depois do commit no banco.
             from .tasks import analisar_relatorio_ia
-
             transaction.on_commit(
-                lambda analise_pk=analise.pk:
-                    analisar_relatorio_ia.delay(analise_pk)
+                lambda analise_pk=analise.pk: analisar_relatorio_ia.delay(analise_pk)
             )
 
         return JsonResponse({
@@ -423,50 +447,24 @@ class RelatorioAnaliseIACreateView(BaseRelatorioMixin, DetailView):
             'status': analise.status,
             'mensagem': 'Análise solicitada com sucesso.',
         }, status=202)
-    
 
-def _texto_visao(visao):
-    return visao.texto or analise_para_texto(visao.resultado or {})
 
-class RelatorioAnaliseIAStatusView(BaseRelatorioMixin, DetailView):
-    """
-        Consulta a análise mais recente dentro do escopo do relatório.
-        Retorna JSON com {'ok': True, 'existe_analise': True/False, ...}.
-        Se existir uma análise, inclui ID, status, resultado e timestamps.
-        Se não existir, retorna apenas {'ok': True, 'existe_analise': False}.
-    """
-    model = RelatorioFotografico
+class RelatorioAnaliseIAStatusView(BaseRelatorioMixin, SingleObjectMixin, View):
+    """Retorna a análise mais recente do relatório (escopado)."""
     permission_required = PERM_VIEW
     http_method_names = ['get']
 
-    def get_object(self):
-        """
-        Busca o relatório respeitando as permissões
-        e o escopo de acesso do usuário.
-        """
-        return get_object_or_404(
-            self.get_queryset(),
-            pk=self.kwargs.get('pk')
-        )
-
     def get(self, request, *args, **kwargs):
         relatorio = self.get_object()
-
         analise = (
             RelatorioVisao.objects
-            .filter(
-                relatorio=relatorio,
-                foto__isnull=True,
-            )
+            .select_related('editado_por')
+            .filter(relatorio=relatorio, foto__isnull=True)
             .order_by('-created_at')
             .first()
         )
-
         if not analise:
-            return JsonResponse({
-                'ok': True,
-                'existe_analise': False,
-            })
+            return JsonResponse({'ok': True, 'existe_analise': False})
 
         resposta = {
             'ok': True,
@@ -481,20 +479,12 @@ class RelatorioAnaliseIAStatusView(BaseRelatorioMixin, DetailView):
         }
         if analise.status == RelatorioVisao.STATUS_CONCLUIDO:
             resposta.update({
-                'texto': analise.texto,
+                'texto': _texto_visao(analise),
                 'foi_editado': analise.foi_editado,
                 'editado_por': _nome(analise.editado_por),
                 'editado_em': _fmt_dt(analise.editado_em),
             })
         return JsonResponse(resposta)
-
-
-def _fmt_dt(dt):
-    return timezone.localtime(dt).strftime('%d/%m/%Y %H:%M') if dt else ''
-
-
-def _nome(user):
-    return (user.get_full_name() or user.username) if user else ''
 
 
 class RelatorioAnaliseIAEditarView(BaseRelatorioMixin, SingleObjectMixin, View):
@@ -503,24 +493,28 @@ class RelatorioAnaliseIAEditarView(BaseRelatorioMixin, SingleObjectMixin, View):
     http_method_names = ['post']
 
     def post(self, request, *args, **kwargs):
-        relatorio = self.get_object()  # já escopado pelo BaseRelatorioMixin
+        relatorio = self.get_object()
         visao = relatorio.analise_ia
         if not visao:
             return JsonResponse({'ok': False, 'erro': 'Nenhuma análise concluída.'}, status=404)
 
         try:
             dados = json.loads(request.body or '{}')
-        except json.JSONDecodeError:
+            if not isinstance(dados, dict):
+                raise ValueError
+        except (json.JSONDecodeError, ValueError):
             return JsonResponse({'ok': False, 'erro': 'JSON inválido.'}, status=400)
 
         if dados.get('restaurar'):
             visao.regenerar_texto()
         else:
-            texto = (dados.get('texto') or '').strip()
+            texto = str(dados.get('texto') or '').strip()
             if not texto:
                 return JsonResponse({'ok': False, 'erro': 'O texto não pode ficar vazio.'}, status=400)
             if len(texto) > LIMITE_TEXTO_IA:
-                return JsonResponse({'ok': False, 'erro': f'Máximo de {LIMITE_TEXTO_IA} caracteres.'}, status=400)
+                return JsonResponse(
+                    {'ok': False, 'erro': f'Máximo de {LIMITE_TEXTO_IA} caracteres.'}, status=400
+                )
             visao.texto = texto
             visao.marcar_editado(request.user)
             visao.save(update_fields=['texto', 'editado_por', 'editado_em', 'updated_at'])
@@ -533,6 +527,7 @@ class RelatorioAnaliseIAEditarView(BaseRelatorioMixin, SingleObjectMixin, View):
             'editado_por': _nome(visao.editado_por),
             'editado_em': _fmt_dt(visao.editado_em),
         })
+
 
 # -----------------------------------------------------------------------
 # FOTOS (AJAX)
@@ -584,7 +579,7 @@ class FotoUploadView(FotoBaseView):
             return  # quem só adiciona fotos não altera o cabeçalho
 
         campos = []
-        obra = request.POST.get('obra')
+        obra = request.POST.get('obra', '').strip()
         if obra:
             relatorio.obra_contrato = obra
             campos.append('obra_contrato')
@@ -596,7 +591,7 @@ class FotoUploadView(FotoBaseView):
 
         assunto = request.POST.get('assunto')
         if assunto is not None:
-            relatorio.assunto = assunto
+            relatorio.assunto = assunto.strip()
             campos.append('assunto')
 
         responsavel_id = request.POST.get('responsavel', '')
@@ -619,14 +614,20 @@ class FotoUpdateView(FotoBaseView):
     def post(self, request, pk):
         foto = self.get_foto(pk)
         if self.relatorio_bloqueado(foto.relatorio):
-            return self.erro('Relatório finalizado não pode ser alterado.', 403)
+            return self.erro(MSG_FINALIZADO, 403)
 
-        foto.legenda = request.POST.get('legenda', '')
+        campos = []
+        if 'legenda' in request.POST:
+            foto.legenda = request.POST['legenda'].strip()
+            campos.append('legenda')
         try:
             foto.ordem = int(request.POST['ordem'])
+            campos.append('ordem')
         except (KeyError, TypeError, ValueError):
             pass
-        foto.save(update_fields=['legenda', 'ordem'])
+
+        if campos:
+            foto.save(update_fields=campos)
         return JsonResponse({'ok': True})
 
 
@@ -636,7 +637,7 @@ class FotoDeleteView(FotoBaseView):
     def post(self, request, pk):
         foto = self.get_foto(pk)
         if self.relatorio_bloqueado(foto.relatorio):
-            return self.erro('Relatório finalizado não pode ser alterado.', 403)
+            return self.erro(MSG_FINALIZADO, 403)
 
         relatorio_pk = foto.relatorio_id
         public_id = getattr(foto.imagem, 'public_id', None)
@@ -652,21 +653,17 @@ class FotoReorderView(FotoBaseView):
     permission_required = PERM_FOTO_CHANGE
 
     def post(self, request, pk):
-        relatorio = self.get_relatorio(pk)
-        if self.relatorio_bloqueado(relatorio):
-            return self.erro('Relatório finalizado não pode ser alterado.', 403)
-
         try:
-            ids = json.loads(request.body).get('ordem', [])
-            ids = [int(x) for x in ids]
+            ids = [int(x) for x in json.loads(request.body).get('ordem', [])]
         except (ValueError, TypeError, AttributeError):
             return self.erro('Payload inválido.')
 
         with transaction.atomic():
+            relatorio = self.get_relatorio(pk, lock=True)
+            if self.relatorio_bloqueado(relatorio):
+                return self.erro(MSG_FINALIZADO, 403)
             for i, foto_id in enumerate(ids, start=1):
-                FotoRelatorio.objects.filter(
-                    pk=foto_id, relatorio=relatorio
-                ).update(ordem=i)
+                FotoRelatorio.objects.filter(pk=foto_id, relatorio=relatorio).update(ordem=i)
         return JsonResponse({'ok': True})
 
 
@@ -676,6 +673,7 @@ class FotoReorderView(FotoBaseView):
 
 class RelatorioExportDocxView(BaseRelatorioMixin, SingleObjectMixin, View):
     permission_required = PERM_VIEW
+    http_method_names = ['get']
 
     def get(self, request, *args, **kwargs):
         relatorio = self.get_object()
@@ -692,6 +690,7 @@ class RelatorioExportDocxView(BaseRelatorioMixin, SingleObjectMixin, View):
 
 class RelatorioExportPdfView(BaseRelatorioMixin, SingleObjectMixin, View):
     permission_required = PERM_VIEW
+    http_method_names = ['get']
 
     def get(self, request, *args, **kwargs):
         relatorio = self.get_object()
@@ -702,3 +701,4 @@ class RelatorioExportPdfView(BaseRelatorioMixin, SingleObjectMixin, View):
             f'{disposition}; filename="relatorio_fotografico_{relatorio.pk}.pdf"'
         )
         return response
+

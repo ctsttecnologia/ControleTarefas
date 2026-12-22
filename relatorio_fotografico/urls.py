@@ -10,6 +10,7 @@ urlpatterns = [
     path('<int:pk>/', views.RelatorioDetailView.as_view(), name='detail'),
     path('<int:pk>/editar/', views.RelatorioUpdateView.as_view(), name='update'),
     path('<int:pk>/excluir/', views.RelatorioDeleteView.as_view(), name='delete'),
+    path('<int:pk>/observacoes/editar/', views.RelatorioObservacoesUpdateView.as_view(), name='observacoes_update',),
 
     path('<int:pk>/fotos/upload/', views.FotoUploadView.as_view(), name='foto_upload'),
     path('<int:pk>/fotos/reordenar/', views.FotoReorderView.as_view(), name='foto_reorder'),

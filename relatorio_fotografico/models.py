@@ -15,12 +15,17 @@ from core.mixins import sanitize_image
 
 logger = logging.getLogger(__name__)
 
+FOTOS_POR_LINHA = 2
+LINHAS_POR_FOLHA = 3
 FOTOS_POR_PAGINA = 6  # 2 colunas x 3 linhas
 FOTO_MAX_SIZE = (800, 600)
 FOTO_QUALIDADE = 80
 
 
 class RelatorioFotografico(models.Model):
+
+    
+
     STATUS_RASCUNHO = 'rascunho'
     STATUS_PENDENTE = 'pendente'
     STATUS_FINALIZADO = 'finalizado'
@@ -81,13 +86,41 @@ class RelatorioFotografico(models.Model):
                 for i in range(0, len(fotos), FOTOS_POR_PAGINA)] or [[]]
 
     @property
+    def tem_texto_primeira_folha(self):
+        analise = getattr(self, 'analise_ia', None)
+        return bool(self.observacoes or (analise and analise.texto))
+
+    @property
     def paginas_em_linhas(self):
-        resultado = []
-        for pagina in self.paginas:
-            linhas = [pagina[i:i + 2] for i in range(0, len(pagina), 2)]
-            linhas += [[]] * (3 - len(linhas))
-            resultado.append(linhas)
-        return resultado
+        fotos = list(self.fotos.order_by('ordem'))
+
+        # 1ª folha com texto: menos linhas de fotos
+        linhas_primeira = 1 if self.tem_texto_primeira_folha else LINHAS_POR_FOLHA
+
+        linhas = [
+            fotos[i:i + FOTOS_POR_LINHA]
+            for i in range(0, len(fotos), FOTOS_POR_LINHA)
+        ]
+
+        resultado = [linhas[:linhas_primeira]]
+        resto = linhas[linhas_primeira:]
+        resultado += [
+            resto[i:i + LINHAS_POR_FOLHA]
+            for i in range(0, len(resto), LINHAS_POR_FOLHA)
+        ]
+
+        # Completa só as folhas seguintes; a 1ª não recebe linhas vazias,
+        # para não transbordar quando tem texto
+        for idx, folha in enumerate(resultado):
+            limite = linhas_primeira if idx == 0 else LINHAS_POR_FOLHA
+            if idx > 0 or not self.tem_texto_primeira_folha:
+                folha += [[] for _ in range(limite - len(folha))]
+
+        return resultado  # sempre tem pelo menos 1 folha
+
+    @property
+    def total_folhas(self):
+        return len(self.paginas_em_linhas)
 
     @property
     def local(self):
