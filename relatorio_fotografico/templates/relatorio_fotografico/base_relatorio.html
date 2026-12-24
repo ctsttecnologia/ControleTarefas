@@ -1,0 +1,60 @@
+
+<!-- base_relatorio.html -->
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{% block rel_title %}Relatórios{% endblock %} | Relatório Fotográfico{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/rel_fotografico/relatorio.css' %}">
+{% block rel_head %}{% endblock %}
+{% endblock %}
+
+{% block content %}
+{% with url_name=request.resolver_match.url_name %}
+<div class="container-fluid py-4">
+    <header class="fer-header shadow-sm mb-4 d-print-none">
+        <div class="fer-header-top">
+            <div>
+                <h1 class="fer-header-title">
+                    {% block rel_header_title %}<i class="bi bi-camera me-2"></i>Relatório Fotográfico{% endblock %}
+                </h1>
+                {% block rel_header_subtitle %}{% endblock %}
+            </div>
+            <div class="fer-header-actions">
+                {% block rel_header_actions %}
+                {% if perms.relatorio_fotografico.add_relatoriofotografico or user.is_administrador %}
+                <a href="{% url 'relatorio_fotografico:create' %}" class="btn btn-light">
+                    <i class="bi bi-plus-lg me-1"></i>Novo Relatório
+                </a>
+                {% endif %}
+                {% endblock %}
+            </div>
+        </div>
+        <nav class="fer-header-nav">
+            <a href="{% url 'relatorio_fotografico:dashboard' %}"
+                class="fer-nav-link {% if url_name == 'painel' %}active{% endif %}">
+                <i class="bi bi-speedometer2"></i> Painel
+            </a>
+            <a href="{% url 'relatorio_fotografico:list' %}"
+               class="fer-nav-link {% if url_name == 'list' %}active{% endif %}">
+                <i class="bi bi-list-ul me-1"></i>Relatórios
+            </a>
+            {% if perms.relatorio_fotografico.add_relatoriofotografico or user.is_administrador %}
+            <a href="{% url 'relatorio_fotografico:create' %}"
+               class="fer-nav-link {% if url_name == 'create' %}active{% endif %}">
+                <i class="bi bi-plus-circle me-1"></i>Novo
+            </a>
+            {% endif %}
+            {% block rel_nav_extra %}{% endblock %}
+        </nav>
+    </header>
+
+    {% block rel_content %}{% endblock %}
+</div>
+{% endwith %}
+
+{% block rel_modals %}{% endblock %}
+{% endblock %}
+
+{% block extra_js %}{% block rel_js %}{% endblock %}{% endblock %}

@@ -29,6 +29,7 @@ android/app/build/
 # diagnostico/
 debug_ficha
 pytest
+tests/
 
 # Arquivos de texto temporários de debug
 showmigrations_atual.txt

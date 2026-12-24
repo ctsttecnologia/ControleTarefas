@@ -159,7 +159,7 @@ def _resolver_caminho_foto(foto):
     """
     if not foto.imagem:
         raise ValueError('Foto sem imagem associada.')
-    url = foto.imagem.url.replace('http://', 'https://', 1)
+    url = foto.url_segura.replace('http://', 'https://', 1)
     response = requests.get(url, timeout=20)
     response.raise_for_status()
     return io.BytesIO(response.content)

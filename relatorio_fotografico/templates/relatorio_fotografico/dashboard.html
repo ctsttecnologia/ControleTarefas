@@ -1,0 +1,85 @@
+
+{# templates/relatorio_fotografico/dashboard.html #}
+{% extends "relatorio_fotografico/base_relatorio.html" %}
+{% block rel_content %}
+<div class="container-fluid py-3">
+  <h4 class="mb-3"><i class="bi bi-speedometer2"></i> Painel de Relatórios Fotográficos</h4>
+
+  <div class="row g-3 mb-3">
+    {% with k=kpis %}
+    <div class="col-6 col-lg-2"><div class="card kpi border-primary"><div class="card-body">
+      <small>Relatórios</small><h3>{{ k.total_relatorios }}</h3><i class="bi bi-file-earmark-image"></i></div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi border-info"><div class="card-body">
+      <small>No mês</small><h3>{{ k.relatorios_mes }}</h3><i class="bi bi-calendar-check"></i></div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi border-success"><div class="card-body">
+      <small>Fotos</small><h3>{{ k.total_fotos }}</h3><i class="bi bi-images"></i></div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi border-secondary"><div class="card-body">
+      <small>Média fotos/relatório</small><h3>{{ k.media_fotos }}</h3><i class="bi bi-bar-chart"></i></div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi border-warning"><div class="card-body">
+      <small>Fotos sem descrição</small><h3>{{ k.fotos_sem_descricao }}</h3><i class="bi bi-chat-left-text"></i></div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi border-danger"><div class="card-body">
+      <small>Relatórios sem foto</small><h3>{{ k.relatorios_sem_foto }}</h3><i class="bi bi-exclamation-triangle"></i></div></div></div>
+    {% endwith %}
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-lg-8"><div class="card"><div class="card-body">
+      <h6>Relatórios e fotos — últimos 12 meses</h6><canvas id="chMes" height="110"></canvas></div></div></div>
+    <div class="col-lg-4"><div class="card"><div class="card-body">
+      <h6>Por status</h6><canvas id="chStatus"></canvas></div></div></div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-lg-6"><div class="card"><div class="card-body">
+      <h6>Top 10 responsáveis</h6><canvas id="chResp" height="160"></canvas></div></div></div>
+    <div class="col-lg-6"><div class="card"><div class="card-body">
+      <h6>Últimos relatórios</h6>
+      <table class="table table-sm table-hover mb-0">
+        <thead><tr><th>Relatório</th><th>Responsável</th><th>Data</th><th class="text-end">Fotos</th></tr></thead>
+        <tbody>
+        {% for r in ultimos %}
+          <tr><td><a href="{% url 'relatorio_fotografico:detail' r.pk %}">{{ r }}</a></td>
+              <td>{{ r.responsavel.get_full_name|default:r.responsavel }}</td>
+              <td>{{ r.created_at|date:"d/m/Y" }}</td>
+              <td class="text-end">{{ r.qtd_fotos }}</td></tr>
+        {% empty %}<tr><td colspan="4" class="text-muted">Nenhum relatório.</td></tr>{% endfor %}
+        </tbody>
+      </table></div></div></div>
+  </div>
+</div>
+
+<style>
+  .kpi .card-body{position:relative}
+  .kpi h3{margin:0;font-weight:700}
+  .kpi i{position:absolute;right:14px;top:14px;font-size:1.8rem;opacity:.35}
+  .kpi{border-left-width:4px!important}
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script>
+const g = JSON.parse('{{ graficos_json|escapejs }}');
+const dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
+Chart.defaults.color = dark ? '#cbd5e1' : '#334155';
+Chart.defaults.borderColor = dark ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.08)';
+
+new Chart(chMes, {
+  data: { labels: g.meses, datasets: [
+    { type:'bar',  label:'Relatórios', data:g.rel_mes, backgroundColor:'#3b82f6', yAxisID:'y' },
+    { type:'line', label:'Fotos', data:g.fotos_mes, borderColor:'#22c55e', tension:.3, yAxisID:'y1' },
+  ]},
+  options: { scales: { y:{beginAtZero:true, ticks:{precision:0}},
+                       y1:{beginAtZero:true, position:'right', grid:{drawOnChartArea:false}} } }
+});
+
+new Chart(chStatus, { type:'doughnut',
+  data:{ labels:g.status_labels, datasets:[{ data:g.status_dados,
+    backgroundColor:['#3b82f6','#22c55e','#f59e0b','#ef4444','#a855f7'] }] },
+  options:{ plugins:{ legend:{ position:'bottom' } } }
+});
+
+new Chart(chResp, { type:'bar',
+  data:{ labels:g.resp_labels, datasets:[{ label:'Relatórios', data:g.resp_dados, backgroundColor:'#6366f1' }] },
+  options:{ indexAxis:'y', plugins:{legend:{display:false}}, scales:{x:{beginAtZero:true, ticks:{precision:0}}} }
+});
+</script>
+{% endblock %}

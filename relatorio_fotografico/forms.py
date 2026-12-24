@@ -27,6 +27,16 @@ class RelatorioFotograficoForm(forms.ModelForm):
         }
 
 
+    def __init__(self, *args, filial_id=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'responsavel' in self.fields:
+            qs = self.fields['responsavel'].queryset
+            self.fields['responsavel'].queryset = (
+                qs.filter(funcionario__filial_id=filial_id)
+                if filial_id else qs.none()
+            )
+
+
 class FotoRelatorioForm(forms.ModelForm):
     class Meta:
         model = FotoRelatorio

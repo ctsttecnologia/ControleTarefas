@@ -1,601 +1,246 @@
 
-{% extends "base.html" %}
-{% load static %}
+{% extends "relatorio_fotografico/base_relatorio.html" %}
 
-{% block title %}{{ relatorio.titulo }}{% endblock %}
+{% block rel_title %}{{ relatorio.titulo }}{% endblock %}
 
-{% block extra_head %}
-<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
-<style>
-    /* ============ HEADER ============ */
-    .relatorio-header {
-        background: var(--surface-elevated);
-        border: 1px solid var(--bs-border-color);
-        border-radius: 14px;
-        padding: 24px 28px;
-        margin-bottom: 1.5rem;
-        box-shadow: 0 2px 12px rgba(0,0,0,.05);
-        transition: background-color .3s, border-color .3s;
-    }
-
-    [data-bs-theme="dark"] .relatorio-header {
-        box-shadow: 0 2px 12px rgba(0,0,0,.3);
-    }
-
-    .header-top {
-        display: flex;
-        align-items: flex-start;
-        gap: 32px;
-        flex-wrap: wrap;
-    }
-
-    .header-logo {
-        flex: 0 0 auto;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        min-width: 130px;
-    }
-    .header-logo img {
-        max-width: 130px;
-        max-height: 65px;
-        object-fit: contain;
-    }
-
-    .header-fields {
-        flex: 1 1 320px;
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        column-gap: 40px;
-        row-gap: 12px;
-    }
-
-    .field-row {
-        display: flex;
-        gap: 6px;
-        font-size: .92rem;
-    }
-    .field-row .label {
-        font-weight: 700;
-        color: var(--text-strong);
-        white-space: nowrap;
-    }
-    .field-row .value {
-        color: var(--text-soft);
-        word-break: break-word;
-    }
-
-    .header-bottom {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-top: 20px;
-        padding-top: 16px;
-        border-top: 1px solid var(--bs-border-color);
-        flex-wrap: wrap;
-        gap: 12px;
-    }
-
-    .badges { display: flex; gap: 8px; flex-wrap: wrap; }
-    .badge-status-rascunho { background: #6b7280; color: #fff; }
-    .badge-status-pendente { background: #ffc107; color: #000; }
-    .badge-status-finalizado { background: #198754; color: #fff; }
-    .badge-total-folhas { background: var(--surface-muted); color: var(--bs-body-color); }
-
-    .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .header-actions .btn { border-radius: 8px; font-size: .85rem; white-space: nowrap; }
-
-    @media (max-width: 767px) {
-        .relatorio-header { padding: 18px; }
-        .header-top { flex-direction: column; align-items: center; text-align: center; }
-        .header-fields { grid-template-columns: 1fr; text-align: left; }
-        .header-bottom { flex-direction: column; align-items: stretch; }
-        .header-actions .btn { flex: 1 1 auto; }
-    }
-
-    /* ============ CARDS / SEÇÕES ============ */
-    .section-card {
-        border: none;
-        border-radius: 14px;
-        box-shadow: 0 2px 12px rgba(0,0,0,.06);
-        background-color: var(--surface-elevated);
-        color: var(--bs-body-color);
-        transition: background-color .3s;
-    }
-    [data-bs-theme="dark"] .section-card {
-        box-shadow: 0 2px 12px rgba(0,0,0,.35);
-    }
-    .section-title {
-        font-weight: 600;
-        color: var(--text-strong);
-    }
-
-    .foto-card {
-        border: 1px solid var(--bs-border-color);
-        border-radius: 10px;
-        overflow: hidden;
-        background: var(--surface-elevated);
-        cursor: grab;
-        transition: box-shadow .2s, transform .15s, background-color .3s, border-color .3s;
-    }
-    .foto-card:hover {
-        box-shadow: 0 4px 16px rgba(0,0,0,.14);
-        transform: translateY(-2px);
-    }
-    [data-bs-theme="dark"] .foto-card:hover {
-        box-shadow: 0 4px 16px rgba(0,0,0,.5);
-    }
-    .foto-card.sortable-ghost { opacity: .4; }
-    .foto-card img {
-        width: 100%;
-        height: 220px;
-        object-fit: cover;
-        display: block;
-    }
-    .foto-card-body { padding: 10px; }
-
-    .foto-wrapper { position: relative; }
-
-    .foto-numero {
-        position: absolute;
-        top: 8px; left: 8px;
-        background: rgba(0,0,0,.65);
-        color: #fff;
-        border-radius: 50%;
-        width: 26px; height: 26px;
-        display: flex; align-items: center; justify-content: center;
-        font-size: 12px; font-weight: 700;
-        z-index: 5;
-    }
-    .foto-remove-btn {
-        position: absolute;
-        top: 8px; right: 8px;
-        z-index: 5;
-    }
-    .foto-geo-badge {
-        position: absolute;
-        bottom: 8px; left: 8px;
-        background: rgba(0,0,0,.65);
-        color: #fff;
-        font-size: 10.5px;
-        padding: 3px 8px;
-        border-radius: 20px;
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        max-width: 90%;
-        overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-        z-index: 5;
-    }
-    .foto-geo-badge i { font-size: 11px; }
-
-    .drop-zone {
-        border: 2px dashed var(--bs-border-color);
-        border-radius: 10px;
-        padding: 30px;
-        text-align: center;
-        color: var(--bs-text-muted);
-        transition: all .2s;
-        cursor: pointer;
-    }
-    .drop-zone.dragover {
-        border-color: var(--bs-primary);
-        background: var(--surface-hover);
-        color: var(--bs-primary);
-    }
-
-    .foto-legenda-textarea {
-        font-size: .85rem;
-        background-color: var(--surface-elevated);
-        color: var(--bs-body-color);
-        border-color: var(--bs-border-color);
-    }
-    .foto-legenda-textarea:focus {
-        background-color: var(--surface-elevated);
-        color: var(--bs-body-color);
-        border-color: var(--bs-primary);
-        box-shadow: 0 0 0 3px rgba(var(--bs-primary-rgb), .15);
-    }
-
-    .spinner-upload { display: none; }
-
-    #fotos-empty {
-        color: var(--bs-text-muted);
-    }
-
-    @media print {
-        .btn, .drop-zone, #spinner-upload, .foto-remove-btn, .modal {
-            display: none !important;
-        }
-        textarea.foto-legenda-textarea {
-            pointer-events: none;
-            background: transparent;
-            resize: none;
-            border: none;
-        }
-    }
-    
-    /* Skeleton adaptado ao tema */
-    #ia-skeleton {
-        background: var(--bs-tertiary-bg) !important;
-        border: 1px solid var(--bs-border-color);
-        position: relative;
-        overflow: hidden;
-    }
-    .ia-sk-linha {
-        height: 10px;
-        margin-bottom: 12px;
-        border-radius: 6px;
-        background: rgba(var(--bs-emphasis-color-rgb), .08);
-        position: relative;
-        overflow: hidden;
-    }
-    .ia-sk-linha:last-child { margin-bottom: 0; }
-    .ia-sk-linha::after {
-        content: '';
-        position: absolute;
-        inset: 0;
-        transform: translateX(-100%);
-        background: linear-gradient(90deg, transparent, rgba(var(--bs-primary-rgb), .25), transparent);
-        animation: ia-shimmer 1.6s ease-in-out infinite;
-    }
-    .ia-sk-linha:nth-child(2)::after { animation-delay: .15s; }
-    .ia-sk-linha:nth-child(3)::after { animation-delay: .3s; }
-    .ia-sk-linha:nth-child(4)::after { animation-delay: .45s; }
-    @keyframes ia-shimmer { to { transform: translateX(100%); } }
-
-    /* Borda brilhando enquanto processa */
-    .ia-processando #ia-skeleton {
-        box-shadow: 0 0 0 1px rgba(var(--bs-primary-rgb), .4), 0 0 18px rgba(var(--bs-primary-rgb), .15);
-        animation: ia-glow 2s ease-in-out infinite;
-    }
-    @keyframes ia-glow { 50% { box-shadow: 0 0 0 1px rgba(var(--bs-primary-rgb), .7), 0 0 24px rgba(var(--bs-primary-rgb), .3); } }
-
-    /* Reticências com largura fixa (o texto não "pula") */
-    .ia-dots::after {
-        content: '';
-        display: inline-block;
-        width: 1.2em;
-        text-align: left;
-        animation: ia-dots 1.5s steps(4) infinite;
-    }
-    @keyframes ia-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
-
-    /* Resultado legível no tema escuro */
-    #ia-resultado {
-        background: var(--bs-tertiary-bg) !important;
-        color: var(--bs-body-color);
-        border: 1px solid var(--bs-border-color);
-    }
-    #ia-resultado.ia-fade { animation: ia-fade .4s ease-out; }
-    @keyframes ia-fade { from { opacity: 0; transform: translateY(6px); } }
-
-    #ia-texto {
-    background: var(--bs-tertiary-bg);
-    color: var(--bs-body-color);
-    border: 1px solid var(--bs-border-color);
-    border-radius: 10px;
-    padding: 16px;
-    white-space: pre-wrap;
-    font-size: .9rem;
-    line-height: 1.55;
-    }
-    #ia-texto.ia-fade { animation: ia-fade .4s ease-out; }
-    #ia-editor {
-        font-size: .9rem;
-        line-height: 1.55;
-        min-height: 320px;
-        background: var(--surface-elevated);
-        color: var(--bs-body-color);
-    }
-    .ia-meta { font-size: .8rem; color: var(--bs-secondary-color); }
-
-</style>
+{% block rel_head %}
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js" defer></script>
 {% endblock %}
 
-{% block content %}
-<div class="container-fluid py-4">
+{% block rel_header_title %}<i class="bi bi-camera me-2"></i>{{ relatorio.titulo }}{% endblock %}
+{% block rel_header_subtitle %}
+<p class="fer-header-subtitle">Nº {{ relatorio.pk }} · {{ relatorio.obra_contrato }}</p>
+{% endblock %}
 
-    {# ==================== CABEÇALHO ==================== #}
-    <div class="relatorio-header">
-        <div class="header-top">
+{% block rel_header_actions %}
+{% with pode_alterar=perms.relatorio_fotografico.change_relatoriofotografico|default:user.is_administrador pode_excluir=perms.relatorio_fotografico.delete_relatoriofotografico|default:user.is_administrador %}
+<a href="{% url 'relatorio_fotografico:export_docx' relatorio.pk %}" class="btn btn-light">
+    <i class="bi bi-file-earmark-word me-1"></i>Word
+</a>
+<a href="{% url 'relatorio_fotografico:export_pdf' relatorio.pk %}?inline=1" target="_blank" rel="noopener" class="btn btn-light">
+    <i class="bi bi-file-earmark-pdf me-1"></i>PDF
+</a>
+{% if relatorio.status != 'finalizado' %}
+    {% if pode_alterar %}
+    <a href="{% url 'relatorio_fotografico:update' relatorio.pk %}" class="btn btn-outline-light">
+        <i class="bi bi-pencil me-1"></i>Editar
+    </a>
+    <form method="post" action="{% url 'relatorio_fotografico:finalizar' relatorio.pk %}"
+          class="d-inline" onsubmit="return confirm('Marcar este relatório como finalizado?');">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button type="submit" class="btn btn-success"><i class="bi bi-check2-circle me-1"></i>Finalizar</button>
+    </form>
+    {% endif %}
+    {% if pode_excluir %}
+    <button type="button" class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#modalExcluirRelatorio">
+        <i class="bi bi-trash me-1"></i>Excluir
+    </button>
+    {% endif %}
+{% endif %}
+{% endwith %}
+{% endblock %}
+
+{% block rel_nav_extra %}
+<a href="{{ request.path }}" class="fer-nav-link active"><i class="bi bi-eye me-1"></i>Detalhe</a>
+{% endblock %}
+
+{% block rel_content %}
+{# ===== Informações ===== #}
+<div class="fer-card mb-4">
+    <div class="card-body p-4">
+        <div class="fer-info">
             {% if relatorio.empresa_logo %}
-            <div class="header-logo">
-                <img src="{{ relatorio.empresa_logo.url }}" alt="{{ relatorio.empresa }}">
-            </div>
+            <div class="fer-info-logo"><img src="{{ relatorio.empresa_logo.url }}" alt="{{ relatorio.empresa }}"></div>
             {% endif %}
-
-            <div class="header-fields">
-                <div class="field-row">
-                    <span class="label">Contato:</span>
-                    <span class="value">{{ relatorio.responsavel.get_full_name|default:relatorio.responsavel.username }}</span>
-                </div>
-                <div class="field-row">
-                    <span class="label">Criada:</span>
-                    <span class="value">{{ relatorio.created_at|date:"d/m/Y H:i" }}</span>
-                </div>
-
-                <div class="field-row">
-                    <span class="label">Empresa:</span>
-                    <span class="value">{{ relatorio.empresa|default:"-" }}</span>
-                </div>
-                <div class="field-row">
-                    <span class="label">Filial:</span>
-                    <span class="value">{{ relatorio.filial }}</span>
-                </div>
-
-                <div class="field-row">
-                    <span class="label">Telefone:</span>
-                    <span class="value">{{ relatorio.telefone|default:"-" }}</span>
-                </div>
-                <div class="field-row">
-                    <span class="label">Título:</span>
-                    <span class="value">{{ relatorio.titulo }}</span>
-                </div>
-
-                <div class="field-row">
-                    <span class="label">Email:</span>
-                    <span class="value">{{ relatorio.email|default:"-" }}</span>
-                </div>
-                <div class="field-row">
-                    <span class="label">Obra/Contrato:</span>
-                    <span class="value">{{ relatorio.obra_contrato }}</span>
-                </div>
-
-                <div class="field-row">
-                    <span class="label">Data:</span>
-                    <span class="value">{{ relatorio.data|date:"d/m/Y" }}</span>
-                </div>
-                <div class="field-row">
-                    <span class="label">Nº Página:</span>
-                    <span class="value">{{ total_folhas }}</span>
-                </div>
+            <div class="fer-info-fields">
+                <div class="fer-field"><span class="label">Contato:</span><span class="value">{{ relatorio.responsavel.get_full_name|default:relatorio.responsavel.username }}</span></div>
+                <div class="fer-field"><span class="label">Criada:</span><span class="value">{{ relatorio.created_at|date:"d/m/Y H:i" }}</span></div>
+                <div class="fer-field"><span class="label">Empresa:</span><span class="value">{{ relatorio.empresa|default:"-" }}</span></div>
+                <div class="fer-field"><span class="label">Filial:</span><span class="value">{{ relatorio.filial }}</span></div>
+                <div class="fer-field"><span class="label">Telefone:</span><span class="value">{{ relatorio.telefone|default:"-" }}</span></div>
+                <div class="fer-field"><span class="label">Obra/Contrato:</span><span class="value">{{ relatorio.obra_contrato }}</span></div>
+                <div class="fer-field"><span class="label">Email:</span><span class="value">{{ relatorio.email|default:"-" }}</span></div>
+                <div class="fer-field"><span class="label">Data:</span><span class="value">{{ relatorio.data|date:"d/m/Y" }}</span></div>
             </div>
         </div>
-
-        <div class="header-bottom">
-            <div class="badges">
-                <span class="badge {% if relatorio.status == 'finalizado' %}badge-status-finalizado{% else %}{% if relatorio.status == 'pendente' %}badge-status-pendente{% else %}badge-status-rascunho{% endif %}{% endif %}">
-                    <i class="bi bi-circle-fill me-1" style="font-size:.5rem;"></i>{{ relatorio.get_status_display }}
-                </span>
-                <span class="badge badge-total-folhas">
-                    <i class="bi bi-file-earmark-text me-1"></i>{{ total_folhas }} folha{{ total_folhas|pluralize }}
-                </span>
-            </div>
-
-            <div class="header-actions">
-                <a href="{% url 'relatorio_fotografico:list' %}" class="btn btn-outline-secondary">
-                    <i class="bi bi-arrow-left me-1"></i>Voltar
-                </a>
-                <a href="{% url 'relatorio_fotografico:update' relatorio.pk %}" class="btn btn-outline-secondary">
-                    <i class="bi bi-pencil me-1"></i>Editar
-                </a>
-                <a href="{% url 'relatorio_fotografico:export_docx' relatorio.pk %}" class="btn btn-outline-primary">
-                    <i class="bi bi-file-earmark-word me-1"></i>Word
-                </a>
-                <a href="{% url 'relatorio_fotografico:export_pdf' relatorio.pk %}?inline=1" target="_blank" class="btn btn-outline-danger">
-                    <i class="bi bi-file-earmark-pdf me-1"></i>PDF
-                </a>
-                {% if relatorio.status != 'finalizado' %}
-                    <form method="post" action="{% url 'relatorio_fotografico:finalizar' relatorio.pk %}"
-                        class="d-inline" onsubmit="return confirm('Marcar este relatório como finalizado?');">
-                        {% csrf_token %}
-                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                        <button type="submit" class="btn btn-success">
-                            <i class="bi bi-check2-circle me-1"></i>Finalizar
-                        </button>
-                    </form>
-                {% endif %}
-                <button type="button" class="btn btn-danger"
-                        data-bs-toggle="modal" data-bs-target="#modalExcluirRelatorio">
-                    <i class="bi bi-trash me-1"></i>Excluir
-                </button>
-            </div>
+        <div class="d-flex gap-2 flex-wrap mt-3 pt-3 border-top">
+            <span class="badge badge-status-{{ relatorio.status }}">
+                <i class="bi bi-circle-fill me-1" style="font-size:.5rem"></i>{{ relatorio.get_status_display }}
+            </span>
+            <span class="badge badge-muted"><i class="bi bi-file-earmark-text me-1"></i>{{ total_folhas }} folha{{ total_folhas|pluralize }}</span>
         </div>
     </div>
-
-    {# ==================== UPLOAD DE FOTOS ==================== #}
-    {% if relatorio.status != 'finalizado' %}
-        <div class="card section-card mb-4">
-            <div class="card-body p-4">
-                <h6 class="section-title mb-3"><i class="bi bi-cloud-upload me-1"></i>Adicionar Fotos</h6>
-
-                <div class="row g-2 mb-3">
-                    <div class="col-md-6">
-                        <label class="btn btn-outline-primary w-100 mb-0">
-                            <i class="bi bi-images me-1"></i> Escolher da Galeria
-                            <input type="file" id="input-galeria" accept="image/*" multiple hidden>
-                        </label>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="btn btn-outline-success w-100 mb-0">
-                            <i class="bi bi-camera me-1"></i> Tirar Foto (Câmera)
-                            <input type="file" id="input-camera" accept="image/*" capture="environment" hidden>
-                        </label>
-                    </div>
-                </div>
-
-                <div id="drop-zone" class="drop-zone">
-                    <i class="bi bi-cloud-arrow-up display-6"></i>
-                    <p class="mb-0 mt-2">Ou arraste e solte as imagens aqui</p>
-                </div>
-
-                <div class="spinner-upload text-center mt-3" id="spinner-upload">
-                    <div class="spinner-border text-primary" role="status"></div>
-                    <span class="ms-2">Enviando fotos...</span>
-                </div>
-            </div>
-        </div>
-    {% endif %}
-
-    {# ==================== DESCRIÇÃO DO RELATÓRIO ==================== #}
-    <div class="card section-card mb-4">
-        <div class="card-body p-4">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h6 class="section-title mb-0">
-                        <i class="bi bi-cloud-upload me-1"></i>Descrição do Relatório
-                    </h6>
-                </div>
-
-                {% if pode_editar_observacoes %}
-                    <form method="post"
-                          action="{% url 'relatorio_fotografico:observacoes_update' pk=relatorio.pk %}">
-                        {% csrf_token %}
-                        <div class="mb-3">
-                            <label for="id_observacoes" class="form-label">
-                                Descrição
-                            </label>
-                            <textarea
-                                id="id_observacoes"
-                                name="observacoes"
-                                class="form-control"
-                                rows="5"
-                                placeholder="Digite a descrição do relatório..."
-                            >{{ relatorio.observacoes }}</textarea>
-                        </div>
-                        <button type="submit" class="btn btn-primary">
-                            <i class="bi bi-save me-1"></i>Salvar descrição
-                        </button>
-                    </form>
-                {% else %}
-                    <div class="value">
-                        {% if relatorio.observacoes %}
-                            {{ relatorio.observacoes|linebreaksbr }}
-                        {% else %}
-                            <span class="text-muted">Nenhuma descrição informada.</span>
-                        {% endif %}
-                    </div>
-                {% endif %}
-        </div>
-        <span class="value p-4 mb-2">{{ relatorio.observacoes|linebreaksbr }}</span>
-    </div>
-
-    {# ==================== ANÁLISE DE IA ==================== #}
-    {% if relatorio.status == 'finalizado' %}
-    <div class="card section-card mb-4" id="secao-analise-ia"
-        data-url-status="{% url 'relatorio_fotografico:ia_status' relatorio.pk %}"
-        data-url-analisar="{% url 'relatorio_fotografico:ia_analisar' relatorio.pk %}"
-        data-url-editar="{% url 'relatorio_fotografico:editar_analise_ia' relatorio.pk %}"
-        data-pode-editar="{% if perms.relatorio_fotografico.change_relatoriofotografico %}1{% else %}0{% endif %}">
-        <div class="card-body p-4">
-            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-                <h6 class="section-title mb-0"><i class="bi bi-robot me-1"></i>Análise inteligente do relatório</h6>
-
-                {% if perms.relatorio_fotografico.change_relatoriofotografico %}
-                <div class="d-flex gap-2 flex-wrap">
-                    <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="btn-ia-editar">
-                        <i class="bi bi-pencil me-1"></i>Editar
-                    </button>
-                    <button type="button" class="btn btn-sm btn-primary" id="btn-analisar-ia">
-                        <span class="spinner-border spinner-border-sm d-none" id="ia-spinner"></span>
-                        <i class="bi bi-stars" id="ia-btn-icone"></i>
-                        <span id="ia-btn-texto">Solicitar análise</span>
-                    </button>
-                </div>
-                {% endif %}
-            </div>
-
-            <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
-                <span id="ia-status" aria-live="polite">Consultando…</span>
-                <span id="ia-badge" class="badge d-none"></span>
-            </div>
-
-            <div id="ia-skeleton" class="mt-3 p-3 rounded d-none">
-                <div class="ia-sk-linha" style="width:90%"></div>
-                <div class="ia-sk-linha" style="width:75%"></div>
-                <div class="ia-sk-linha" style="width:85%"></div>
-                <div class="ia-sk-linha" style="width:60%"></div>
-            </div>
-
-            {# Leitura #}
-            <div id="ia-leitura" class="d-none">
-                <div id="ia-texto"></div>
-                <div class="ia-meta mt-2" id="ia-meta"></div>
-            </div>
-
-            {# Edição #}
-            <div id="ia-edicao" class="d-none">
-                <textarea id="ia-editor" class="form-control" maxlength="20000"></textarea>
-                <div class="d-flex justify-content-between align-items-center mt-2 flex-wrap gap-2">
-                    <small class="ia-meta"><span id="ia-contador">0</span>/20000 · Este texto será usado no PDF e no Word.</small>
-                    <div class="d-flex gap-2">
-                        <button type="button" class="btn btn-sm btn-outline-warning" id="btn-ia-restaurar">
-                            <i class="bi bi-arrow-counterclockwise me-1"></i>Restaurar texto da IA
-                        </button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-ia-cancelar">Cancelar</button>
-                        <button type="button" class="btn btn-sm btn-success" id="btn-ia-salvar">
-                            <i class="bi bi-check2 me-1"></i>Salvar
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-    {% endif %}
-        
-    {# ==================== GRID DE FOTOS ==================== #}
-    <div class="card section-card">
-        <div class="card-body p-4">
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                <h6 class="section-title mb-0"><i class="bi bi-grid-3x3-gap me-1"></i>Fotos do Relatório</h6>
-                <small class="text-muted"><i class="bi bi-arrows-move me-1"></i>Arraste os cards para reordenar</small>
-            </div>
-
-            <div id="fotos-grid" class="row g-3" data-relatorio-id="{{ relatorio.pk }}">
-                {% for foto in relatorio.fotos.all %}
-                <div class="col-md-6 foto-item" data-id="{{ foto.id }}">
-                    <div class="foto-card">
-                        <div class="foto-wrapper">
-                            <span class="foto-numero">{{ foto.ordem }}</span>
-                            {% if relatorio.status != 'finalizado' %}
-                            <button class="btn btn-sm btn-danger foto-remove-btn btn-remove-foto"
-                                    data-id="{{ foto.id }}"
-                                    data-bs-toggle="modal" data-bs-target="#modalExcluirFoto"
-                                    title="Remover">
-                                <i class="bi bi-trash"></i>
-                            </button>
-                            {% endif %}
-                            <img src="{{ foto.imagem.url }}" alt="Foto {{ foto.ordem }}">
-                            {% if foto.tem_geolocalizacao %}
-                            <span class="foto-geo-badge" title="{{ foto.coordenadas_formatadas }}">
-                                <i class="bi bi-geo-alt-fill"></i>
-                                {% if foto.endereco %}{{ foto.endereco }}{% else %}{{ foto.coordenadas_formatadas }}{% endif %}
-                            </span>
-                            {% endif %}
-                        </div>
-                        <div class="foto-card-body">
-                            <textarea class="form-control foto-legenda-textarea legenda-input"
-                                      data-id="{{ foto.id }}"
-                                      rows="2"
-                                      placeholder="Descrição da foto...">{{ foto.legenda }}</textarea>
-                        </div>
-                    </div>
-                </div>
-                {% endfor %}
-            </div>
-
-            {% if not relatorio.fotos.all %}
-            <div id="fotos-empty" class="text-center text-muted py-5">
-                <i class="bi bi-images display-1"></i>
-                <p class="mt-3">Nenhuma foto adicionada ainda.</p>
-            </div>
-            {% endif %}
-        </div>
-    </div>
-
 </div>
 
-{# ==================== MODAIS ==================== #}
+{# ===== Upload ===== #}
+{% if relatorio.status != 'finalizado' %}
+<div class="fer-card mb-4">
+    <div class="card-body p-4">
+        <h6 class="fer-section-title mb-3"><i class="bi bi-cloud-upload me-1"></i>Adicionar Fotos</h6>
+        <div class="row g-2 mb-3">
+            <div class="col-md-6">
+                <label class="btn btn-outline-primary w-100 mb-0">
+                    <i class="bi bi-images me-1"></i>Escolher da Galeria
+                    <input type="file" id="input-galeria" accept="image/*" multiple hidden>
+                </label>
+            </div>
+            <div class="col-md-6">
+                <label class="btn btn-outline-success w-100 mb-0">
+                    <i class="bi bi-camera me-1"></i>Tirar Foto (Câmera)
+                    <input type="file" id="input-camera" accept="image/*" capture="environment" hidden>
+                </label>
+            </div>
+        </div>
+        <div id="drop-zone" class="drop-zone">
+            <i class="bi bi-cloud-arrow-up display-6"></i>
+            <p class="mb-0 mt-2">Ou arraste e solte as imagens aqui</p>
+        </div>
+        <div class="text-center mt-3 d-none" id="spinner-upload">
+            <div class="spinner-border text-primary" role="status"></div>
+            <span class="ms-2">Enviando fotos...</span>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{# ===== Descrição ===== #}
+<div class="fer-card mb-4">
+    <div class="card-body p-4">
+        <h6 class="fer-section-title mb-3"><i class="bi bi-card-text me-1"></i>Descrição do Relatório</h6>
+        {% if pode_editar_observacoes %}
+        <form method="post" action="{% url 'relatorio_fotografico:observacoes_update' pk=relatorio.pk %}">
+            {% csrf_token %}
+            <label for="id_observacoes" class="visually-hidden">Descrição</label>
+            <textarea id="id_observacoes" name="observacoes" class="form-control mb-3" rows="5"
+                      placeholder="Digite a descrição do relatório...">{{ relatorio.observacoes }}</textarea>
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar descrição</button>
+        </form>
+        {% elif relatorio.observacoes %}
+        <div class="fer-field"><span class="value">{{ relatorio.observacoes|linebreaksbr }}</span></div>
+        {% else %}
+        <span class="fer-empty">Nenhuma descrição informada.</span>
+        {% endif %}
+    </div>
+</div>
+
+{# ===== Análise de IA ===== #}
+{% if relatorio.status == 'finalizado' %}
+<div class="fer-card mb-4" id="secao-analise-ia"
+     data-url-status="{% url 'relatorio_fotografico:ia_status' relatorio.pk %}"
+     data-url-analisar="{% url 'relatorio_fotografico:ia_analisar' relatorio.pk %}"
+     data-url-editar="{% url 'relatorio_fotografico:editar_analise_ia' relatorio.pk %}"
+     data-pode-editar="{% if perms.relatorio_fotografico.change_relatoriofotografico %}1{% else %}0{% endif %}">
+    <div class="card-body p-4">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <h6 class="fer-section-title mb-0"><i class="bi bi-robot me-1"></i>Análise inteligente do relatório</h6>
+            {% if perms.relatorio_fotografico.change_relatoriofotografico %}
+            <div class="d-flex gap-2 flex-wrap">
+                <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="btn-ia-editar">
+                    <i class="bi bi-pencil me-1"></i>Editar
+                </button>
+                <button type="button" class="btn btn-sm btn-primary" id="btn-analisar-ia">
+                    <span class="spinner-border spinner-border-sm d-none" id="ia-spinner"></span>
+                    <i class="bi bi-stars" id="ia-btn-icone"></i>
+                    <span id="ia-btn-texto">Solicitar análise</span>
+                </button>
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+            <span id="ia-status" aria-live="polite">Consultando…</span>
+            <span id="ia-badge" class="badge d-none"></span>
+        </div>
+
+        <div id="ia-skeleton" class="mt-3 p-3 rounded d-none">
+            <div class="ia-sk-linha" style="width:90%"></div>
+            <div class="ia-sk-linha" style="width:75%"></div>
+            <div class="ia-sk-linha" style="width:85%"></div>
+            <div class="ia-sk-linha" style="width:60%"></div>
+        </div>
+
+        <div id="ia-leitura" class="d-none">
+            <div id="ia-texto"></div>
+            <div class="ia-meta mt-2" id="ia-meta"></div>
+        </div>
+
+        <div id="ia-edicao" class="d-none">
+            <textarea id="ia-editor" class="form-control" maxlength="20000"></textarea>
+            <div class="d-flex justify-content-between align-items-center mt-2 flex-wrap gap-2">
+                <small class="ia-meta"><span id="ia-contador">0</span>/20000 · Este texto será usado no PDF e no Word.</small>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-warning" id="btn-ia-restaurar">
+                        <i class="bi bi-arrow-counterclockwise me-1"></i>Restaurar texto da IA
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-ia-cancelar">Cancelar</button>
+                    <button type="button" class="btn btn-sm btn-success" id="btn-ia-salvar"><i class="bi bi-check2 me-1"></i>Salvar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{# ===== Fotos ===== #}
+{% with fotos=relatorio.fotos.all editavel=relatorio.status|stringformat:"s" %}
+<div class="fer-card">
+    <div class="card-body p-4">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h6 class="fer-section-title mb-0"><i class="bi bi-grid-3x3-gap me-1"></i>Fotos do Relatório</h6>
+            {% if relatorio.status != 'finalizado' %}
+            <small class="text-muted"><i class="bi bi-arrows-move me-1"></i>Arraste os cards para reordenar</small>
+            {% endif %}
+        </div>
+
+        <div id="fotos-grid" class="row g-3" data-editavel="{% if relatorio.status != 'finalizado' %}1{% else %}0{% endif %}">
+            {% for foto in fotos %}
+            <div class="col-md-6 foto-item" data-id="{{ foto.id }}">
+                <div class="foto-card">
+                    <div class="foto-wrapper">
+                        <span class="foto-numero">{{ forloop.counter }}</span>
+                        {% if relatorio.status != 'finalizado' %}
+                        <button type="button" class="btn btn-sm btn-danger foto-remove-btn btn-remove-foto"
+                                data-id="{{ foto.id }}" data-bs-toggle="modal" data-bs-target="#modalExcluirFoto" title="Remover">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                        {% endif %}
+                        <img src="{{ foto.url_segura }}" alt="Foto {{ forloop.counter }}" loading="lazy">
+                        {% if foto.tem_geolocalizacao %}
+                        <span class="foto-geo-badge" title="{{ foto.coordenadas_formatadas }}">
+                            <i class="bi bi-geo-alt-fill"></i>{{ foto.endereco|default:foto.coordenadas_formatadas }}
+                        </span>
+                        {% endif %}
+                    </div>
+                    <div class="foto-card-body">
+                        <textarea class="form-control foto-legenda legenda-input" data-id="{{ foto.id }}" rows="2"
+                                  placeholder="Descrição da foto..."
+                                  {% if relatorio.status == 'finalizado' %}readonly{% endif %}>{{ foto.legenda }}</textarea>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        {% if not fotos %}
+        <div id="fotos-empty" class="text-center py-5 fer-empty">
+            <i class="bi bi-images display-1"></i>
+            <p class="mt-3 mb-0">Nenhuma foto adicionada ainda.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endwith %}
+{% endblock %}
+
+{% block rel_modals %}
+{% if relatorio.status != 'finalizado' %}
 <div class="modal fade" id="modalExcluirRelatorio" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>Excluir Relatório</h5>
-                {% if perms.relatorio_fotografico.delete_relatoriofotografico or user.is_administrador %}
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                {% endif %}
             </div>
             <div class="modal-body">
                 Tem certeza que deseja excluir o relatório <strong>{{ relatorio.titulo }}</strong>?
@@ -605,16 +250,13 @@
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
                 <form method="post" action="{% url 'relatorio_fotografico:delete' relatorio.pk %}">
                     {% csrf_token %}
-                    <button type="submit" class="btn btn-danger">
-                        <i class="bi bi-trash me-1"></i>Excluir
-                    </button>
+                    <button type="submit" class="btn btn-danger"><i class="bi bi-trash me-1"></i>Excluir</button>
                 </form>
             </div>
         </div>
     </div>
 </div>
 
-{% if relatorio.status != 'finalizado' %}
 <div class="modal fade" id="modalExcluirFoto" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -622,29 +264,23 @@
                 <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>Excluir Foto</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
-            <div class="modal-body">
-                Tem certeza que deseja remover esta foto do relatório?
-            </div>
+            <div class="modal-body">Tem certeza que deseja remover esta foto do relatório?</div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" class="btn btn-danger" id="btnConfirmarExcluirFoto">
-                    <i class="bi bi-trash me-1"></i>Excluir
-                </button>
+                <button type="button" class="btn btn-danger" id="btnConfirmarExcluirFoto"><i class="bi bi-trash me-1"></i>Excluir</button>
             </div>
         </div>
     </div>
 </div>
 {% endif %}
-
 {% endblock %}
 
-{% block extra_js %}
-
+{% block rel_js %}
 <script>
-(function () {
+document.addEventListener('DOMContentLoaded', function () {
     const $ = id => document.getElementById(id);
 
-    // ==================== HELPERS ====================
+    // ===== Helpers =====
     const csrf = () => (document.cookie.split(';').map(c => c.trim())
         .find(c => c.startsWith('csrftoken=')) || '').split('=')[1] || '{{ csrf_token }}';
 
@@ -652,116 +288,100 @@
         const h = { 'X-CSRFToken': csrf(), 'X-Requested-With': 'XMLHttpRequest', ...headers };
         if (json !== undefined) { h['Content-Type'] = 'application/json'; body = JSON.stringify(json); }
         const r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: h, body });
-        if (r.redirected && r.url.includes('/login')) {
-            location.href = r.url;
-            throw new Error('Sessão expirada.');
-        }
+        if (r.redirected && r.url.includes('/login')) { location.href = r.url; throw new Error('Sessão expirada.'); }
         const d = await r.json().catch(() => ({}));
         if (!r.ok || d.ok === false) throw new Error(d.erro || 'Erro HTTP ' + r.status);
         return d;
     }
 
-    // ==================== FOTOS (sempre ativo) ====================
+    // ===== Fotos =====
+    const grid = $('fotos-grid');
+    const editavel = grid?.dataset.editavel === '1';
     const urls = {
         upload:  "{% url 'relatorio_fotografico:foto_upload' relatorio.pk %}",
         reorder: "{% url 'relatorio_fotografico:foto_reorder' relatorio.pk %}",
         excluir: id => `/relatorio-fotografico/foto/${id}/excluir/`,
         legenda: id => `/relatorio-fotografico/foto/${id}/editar/`,
     };
-    const grid = $('fotos-grid');
     let fotoId = null;
 
-    const renumerar = () => grid.querySelectorAll('.foto-item .foto-numero')
-        .forEach((n, i) => n.textContent = i + 1);
+    const renumerar = () => grid.querySelectorAll('.foto-numero').forEach((n, i) => n.textContent = i + 1);
 
     function verificarVazio() {
         if (grid.querySelector('.foto-item') || $('fotos-empty')) return;
-        const div = document.createElement('div');
-        div.id = 'fotos-empty';
-        div.className = 'text-center text-muted py-5';
-        div.innerHTML = '<i class="bi bi-images display-1"></i><p class="mt-3">Nenhuma foto adicionada ainda.</p>';
-        grid.after(div);
+        grid.insertAdjacentHTML('afterend',
+            '<div id="fotos-empty" class="text-center py-5 fer-empty"><i class="bi bi-images display-1"></i><p class="mt-3 mb-0">Nenhuma foto adicionada ainda.</p></div>');
     }
 
-    // Upload
     async function enviarArquivos(files) {
         if (!files?.length) return;
         const fd = new FormData();
         for (const f of files) fd.append('imagens', f);
         if (window.geoAtual) { fd.append('latitude', window.geoAtual.lat); fd.append('longitude', window.geoAtual.lng); }
-
         const spinner = $('spinner-upload');
-        spinner.style.display = 'block';
+        spinner.classList.remove('d-none');
         try { await post(urls.upload, { body: fd }); location.reload(); }
         catch (e) { alert('Falha ao enviar fotos: ' + e.message); }
-        finally { spinner.style.display = 'none'; }
+        finally { spinner.classList.add('d-none'); }
     }
 
-    ['input-galeria', 'input-camera'].forEach(id => $(id)?.addEventListener('change', e => {
-        const files = Array.from(e.target.files);
-        e.target.value = '';
-        enviarArquivos(files);
-    }));
+    if (editavel) {
+        ['input-galeria', 'input-camera'].forEach(id => $(id)?.addEventListener('change', e => {
+            const files = Array.from(e.target.files);
+            e.target.value = '';
+            enviarArquivos(files);
+        }));
 
-    const dz = $('drop-zone');
-    if (dz) {
-        dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
-        dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-        dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); enviarArquivos(e.dataTransfer.files); });
-        dz.addEventListener('click', () => $('input-galeria')?.click());
-    }
-
-    // Exclusão
-    document.addEventListener('click', e => {
-        const btn = e.target.closest('.btn-remove-foto');
-        if (btn) fotoId = btn.dataset.id;
-    });
-
-    $('btnConfirmarExcluirFoto')?.addEventListener('click', async function () {
-        if (!fotoId) return;
-        this.disabled = true;
-        try {
-            await post(urls.excluir(fotoId));
-            grid.querySelector(`.foto-item[data-id="${fotoId}"]`)?.remove();
-            renumerar();
-            verificarVazio();
-            bootstrap.Modal.getInstance($('modalExcluirFoto'))?.hide();
-        } catch (e) {
-            alert('Não foi possível excluir: ' + e.message);
-        } finally {
-            this.disabled = false;
-            fotoId = null;
+        const dz = $('drop-zone');
+        if (dz) {
+            dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+            dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+            dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); enviarArquivos(e.dataTransfer.files); });
+            dz.addEventListener('click', () => $('input-galeria')?.click());
         }
-    });
 
-    // Legenda (debounce)
-    grid?.addEventListener('input', e => {
-        const t = e.target.closest('.legenda-input');
-        if (!t) return;
-        clearTimeout(t._timer);
-        t._timer = setTimeout(() => post(urls.legenda(t.dataset.id), {
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'legenda=' + encodeURIComponent(t.value),
-        }).catch(err => console.error('Legenda:', err)), 600);
-    });
-
-    // Reordenação
-    if (grid && typeof Sortable !== 'undefined') {
-        new Sortable(grid, {
-            animation: 150,
-            handle: '.foto-card',
-            filter: 'textarea, button',
-            preventOnFilter: false,
-            onEnd: async () => {
-                const ids = [...grid.querySelectorAll('.foto-item')].map(el => el.dataset.id);
-                renumerar();
-                try { await post(urls.reorder, { json: { ordem: ids } }); }
-                catch (e) { alert('Erro ao reordenar: ' + e.message); }
-            },
+        grid.addEventListener('click', e => {
+            const btn = e.target.closest('.btn-remove-foto');
+            if (btn) fotoId = btn.dataset.id;
         });
+
+        $('btnConfirmarExcluirFoto')?.addEventListener('click', async function () {
+            if (!fotoId) return;
+            this.disabled = true;
+            try {
+                await post(urls.excluir(fotoId));
+                grid.querySelector(`.foto-item[data-id="${fotoId}"]`)?.remove();
+                renumerar(); verificarVazio();
+                bootstrap.Modal.getInstance($('modalExcluirFoto'))?.hide();
+            } catch (e) { alert('Não foi possível excluir: ' + e.message); }
+            finally { this.disabled = false; fotoId = null; }
+        });
+
+        grid.addEventListener('input', e => {
+            const t = e.target.closest('.legenda-input');
+            if (!t) return;
+            clearTimeout(t._timer);
+            t._timer = setTimeout(() => post(urls.legenda(t.dataset.id), {
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: 'legenda=' + encodeURIComponent(t.value),
+            }).catch(err => console.error('Legenda:', err)), 600);
+        });
+
+        if (typeof Sortable !== 'undefined') {
+            new Sortable(grid, {
+                animation: 150, handle: '.foto-card',
+                filter: 'textarea, button', preventOnFilter: false,
+                onEnd: async () => {
+                    const ids = [...grid.querySelectorAll('.foto-item')].map(el => el.dataset.id);
+                    renumerar();
+                    try { await post(urls.reorder, { json: { ordem: ids } }); }
+                    catch (e) { alert('Erro ao reordenar: ' + e.message); }
+                },
+            });
+        }
     }
 
-    // ==================== ANÁLISE DE IA (só se finalizado) ====================
+    // ===== Análise de IA =====
     const secao = $('secao-analise-ia');
     if (!secao) return;
 
@@ -775,12 +395,10 @@
         btnSalvar: $('btn-ia-salvar'), btnCancelar: $('btn-ia-cancelar'), btnRestaurar: $('btn-ia-restaurar'),
     };
     let textoAtual = '';
-
     const setStatus = t => { el.status.textContent = t; };
 
     function setBadge(editado, por, em) {
-        el.badge.classList.remove('d-none', 'bg-success', 'bg-secondary');
-        el.badge.classList.add(editado ? 'bg-success' : 'bg-secondary');
+        el.badge.className = 'badge ' + (editado ? 'bg-success' : 'bg-secondary');
         el.badge.textContent = editado ? 'Revisado' : 'Não revisado';
         el.meta.textContent = editado ? `Revisado por ${por} em ${em}` : 'Gerado automaticamente pela IA. Revise antes de enviar ao cliente.';
     }
@@ -813,7 +431,6 @@
         const r = await fetch(iaUrls.status, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
         if (!r.ok) throw new Error('Não foi possível consultar a análise.');
         const d = await r.json();
-
         if (!d.existe_analise) { setStatus('Nenhuma análise realizada.'); modo('vazio'); return true; }
         if (d.status === 'concluido') { exibirTexto(d); return true; }
         if (d.status === 'erro') {
@@ -847,21 +464,17 @@
         el.contador.textContent = textoAtual.length;
         modo('edicao'); el.editor.focus();
     });
-
     el.editor?.addEventListener('input', () => { el.contador.textContent = el.editor.value.length; });
-
     el.btnCancelar?.addEventListener('click', () => {
         if (el.editor.value !== textoAtual && !confirm('Descartar alterações?')) return;
         modo('leitura');
     });
-
     el.btnSalvar?.addEventListener('click', async () => {
         el.btnSalvar.disabled = true;
         try { exibirTexto(await post(iaUrls.editar, { json: { texto: el.editor.value } })); setStatus('Edição salva.'); }
         catch (e) { alert(e.message); }
         finally { el.btnSalvar.disabled = false; }
     });
-
     el.btnRestaurar?.addEventListener('click', async () => {
         if (!confirm('Descartar suas edições e restaurar o texto original da IA?')) return;
         try { exibirTexto(await post(iaUrls.editar, { json: { restaurar: true } })); setStatus('Texto original restaurado.'); }
@@ -874,9 +487,8 @@
 
     consultar(true).then(ok => { if (ok === false) acompanhar(); })
                    .catch(() => setStatus('Não foi possível carregar a análise.'));
-})();
+});
 </script>
-
 {% endblock %}
 
 

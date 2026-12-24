@@ -2,14 +2,18 @@
 import logging
 import math
 from io import BytesIO
-
+import time
+import cloudinary
 from cloudinary.models import CloudinaryField
+from cloudinary.utils import cloudinary_url
 from django.conf import settings
 from django.core.files.uploadedfile import InMemoryUploadedFile, UploadedFile
 from django.db import models, transaction
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image, ImageOps
+
+
 
 from core.mixins import sanitize_image
 
@@ -20,7 +24,7 @@ LINHAS_POR_FOLHA = 3
 FOTOS_POR_PAGINA = 6  # 2 colunas x 3 linhas
 FOTO_MAX_SIZE = (800, 600)
 FOTO_QUALIDADE = 80
-
+URL_FOTO_TTL = 60 * 60  # 15 minutos
 
 class RelatorioFotografico(models.Model):
 
@@ -141,7 +145,9 @@ class FotoRelatorio(models.Model):
         RelatorioFotografico, on_delete=models.CASCADE, related_name='fotos',
     )
     imagem = CloudinaryField(
-        'imagem', folder='relatorios_fotograficos', resource_type='image', type='upload',
+        'imagem',
+        type='authenticated',      # novos uploads deixam de ser públicos
+        folder='relatorio_fotografico',
     )
     legenda = models.TextField('Descrição', blank=True)
     ordem = models.PositiveIntegerField('Ordem', default=0)
@@ -184,6 +190,30 @@ class FotoRelatorio(models.Model):
             preencher_endereco_foto.apply_async(args=[self.pk], retry=False)
         except Exception as exc:
             logger.warning('Geocodificação não agendada (foto %s): %s', self.pk, exc)
+
+    def url_assinada(self, ttl=URL_FOTO_TTL):
+        """URL temporária. Ninguém acessa a foto sem ela."""
+        public_id = getattr(self.imagem, 'public_id', None)
+        if not public_id:
+            return ''
+        return cloudinary.utils.private_download_url(
+            public_id,
+            'jpg',                 # o save() já padroniza em JPEG
+            resource_type='image',
+            type='authenticated',
+            expires_at=int(time.time()) + ttl,
+        )
+
+    @property
+    def url_segura(self):
+        pid = getattr(self.imagem, 'public_id', None)
+        if not pid:
+            return ''
+        url, _ = cloudinary_url(
+            pid, type='authenticated', sign_url=True, secure=True,
+            resource_type='image', format=getattr(self.imagem, 'format', None),
+        )
+        return url
 
     @staticmethod
     def _padronizar_imagem(arquivo):

@@ -5,6 +5,9 @@ from . import views
 app_name = 'relatorio_fotografico'
 
 urlpatterns = [
+
+    path('painel/', views.dashboard, name='dashboard'),
+
     path('', views.RelatorioListView.as_view(), name='list'),
     path('novo/', views.RelatorioCreateView.as_view(), name='create'),
     path('<int:pk>/', views.RelatorioDetailView.as_view(), name='detail'),

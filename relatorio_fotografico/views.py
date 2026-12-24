@@ -1,4 +1,4 @@
-
+﻿
 # relatorio_fotografico/views.py
 """
 Views do app Relatório Fotográfico.
@@ -17,7 +17,10 @@ import json
 import logging
 import uuid
 from decimal import Decimal, InvalidOperation
-
+from datetime import timedelta
+from django.contrib.auth.decorators import login_required, permission_required
+from django.db.models.functions import TruncMonth
+from django.shortcuts import render
 import cloudinary.uploader
 from django.conf import settings
 from django.contrib import messages
@@ -42,6 +45,7 @@ from core.mixins import (
     AppPermissionMixin,
     FilialCreateMixin,
     ViewFilialScopedMixin,
+    escopo_filial,
 )
 
 from .forms import RelatorioFotograficoForm
@@ -49,6 +53,8 @@ from .models import FotoRelatorio, RelatorioFotografico, RelatorioVisao
 from .services.analise_texto import analise_para_texto
 from .services.docx_generator import gerar_docx_relatorio
 from .services.pdf_generator import gerar_pdf_relatorio
+
+
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -701,4 +707,79 @@ class RelatorioExportPdfView(BaseRelatorioMixin, SingleObjectMixin, View):
             f'{disposition}; filename="relatorio_fotografico_{relatorio.pk}.pdf"'
         )
         return response
+
+
+def _filial_ativa_id(request):
+    """Mesma lógica do ViewFilialScopedMixin: sessão primeiro, depois o usuário."""
+    return (request.session.get('active_filial_id')   # ajuste para a chave real
+            or getattr(request.user, 'filial_id', None))
+
+
+@login_required
+@permission_required(PERM_VIEW, raise_exception=True)
+def dashboard(request):
+    hoje = timezone.localdate()
+    inicio_mes = hoje.replace(day=1)
+    inicio_12m = (inicio_mes - timedelta(days=365)).replace(day=1)
+
+    relatorios = escopo_filial(RelatorioFotografico.objects.all(), request)
+    user = request.user
+    if not (is_admin(user) or user.has_perm(PERM_VIEW_ALL)):
+        relatorios = relatorios.filter(Q(responsavel=user) | Q(criado_por=user))
+    fotos = FotoRelatorio.objects.filter(relatorio__in=relatorios)
+
+    total_rel = relatorios.count()
+    total_fotos = fotos.count()
+
+    kpis = {
+        'total_relatorios': total_rel,
+        'relatorios_mes': relatorios.filter(created_at__date__gte=inicio_mes).count(),
+        'total_fotos': total_fotos,
+        'media_fotos': round(total_fotos / total_rel, 1) if total_rel else 0,
+        'fotos_sem_descricao': fotos.filter(Q(legenda='') | Q(legenda__isnull=True)).count(),
+        'relatorios_sem_foto': relatorios.annotate(n=Count('fotos')).filter(n=0).count(),
+    }
+
+    def _por_mes(qs, campo):
+        rows = (qs.filter(**{f'{campo}__date__gte': inicio_12m})
+                  .annotate(m=TruncMonth(campo)).values('m')
+                  .annotate(n=Count('id')).order_by().values_list('m', 'n'))
+        return {(m.date() if hasattr(m, 'date') else m): n for m, n in rows if m}
+
+    por_mes = _por_mes(relatorios, 'created_at')
+    fotos_mes = _por_mes(fotos, 'relatorio__created_at')
+
+    meses, d = [], inicio_12m
+    while d <= inicio_mes:
+        meses.append(d)
+        d = (d.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+    por_resp = (relatorios.values('responsavel__first_name', 'responsavel__username')
+                .annotate(n=Count('id')).order_by('-n')[:10])
+
+    status_nomes = dict(RelatorioFotografico.STATUS_CHOICES)
+    por_status = relatorios.values('status').annotate(n=Count('id')).order_by('status')
+
+    graficos = {
+        'meses': [m.strftime('%m/%Y') for m in meses],
+        'rel_mes': [por_mes.get(m, 0) for m in meses],
+        'fotos_mes': [fotos_mes.get(m, 0) for m in meses],
+        'resp_labels': [r['responsavel__first_name'] or r['responsavel__username'] or '—'
+                        for r in por_resp],
+        'resp_dados': [r['n'] for r in por_resp],
+        'status_labels': [status_nomes.get(s['status'], 'Sem status') for s in por_status],
+        'status_dados': [s['n'] for s in por_status],
+    }
+
+    ultimos = (relatorios.select_related('responsavel')
+               .annotate(qtd_fotos=Count('fotos'))
+               .order_by('-created_at')[:5])
+
+    return render(request, 'relatorio_fotografico/dashboard.html', {
+        'kpis': kpis,
+        'graficos_json': json.dumps(graficos),
+        'ultimos': ultimos,
+    })
+
+
 
