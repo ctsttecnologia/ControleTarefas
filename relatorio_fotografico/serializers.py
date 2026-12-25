@@ -11,7 +11,7 @@ def _is_admin(user):
 
 
 class FotoRelatorioSerializer(serializers.ModelSerializer):
-    imagem = serializers.ImageField(read_only=True)
+    imagem = serializers.SerializerMethodField()
     imagem_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -19,9 +19,20 @@ class FotoRelatorioSerializer(serializers.ModelSerializer):
         fields = ['id', 'relatorio', 'imagem', 'imagem_url', 'legenda', 'ordem', 'created_at']
         read_only_fields = ['id', 'relatorio', 'created_at']
 
+    def _url(self, obj):
+        if not obj.imagem:
+            return None
+        # Fotos antigas podem ser públicas (type='upload') e não exigem assinatura.
+        if getattr(obj.imagem, 'type', None) == 'authenticated':
+            return obj.url_segura or None
+        return obj.imagem.url
+
+    def get_imagem(self, obj):
+        return self._url(obj)
+
     def get_imagem_url(self, obj):
-        # CloudinaryField.url já retorna URL absoluta HTTPS.
-        return obj.imagem.url if obj.imagem else None
+        return self._url(obj)
+
 
 
 class FotoUploadSerializer(serializers.ModelSerializer):
